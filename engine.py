@@ -157,28 +157,96 @@ class OwnBrainModel:
             return f"### File: `{fn}`\n```\n{open(fp, encoding='utf-8', errors='ignore').read()[:1000]}\n```"
         return ""
 
-    # --- PURE SELF-CONTAINED GENERATIVE REASONING (ZERO EXTERNAL APIS) ---
+    # --- CLAUDE-STYLE COGNITIVE RESPONSE ARCHITECT (ZERO EXTERNAL APIS) ---
+    def _detect_hinglish(self, text: str) -> bool:
+        hi_markers = {"kya", "kaise", "kase", "kyun", "kaun", "kab", "kahan", "banao", "samjhao", "batao", "hai", "hain", "ko", "ke", "mein", "aur", "karo", "seekhna", "chahiye"}
+        words = set(re.findall(r"[a-z]+", text.lower()))
+        return len(words & hi_markers) > 0
+
     def neural_compose(self, prompt: str, top_indices, scores, model_name: str) -> str:
-        topic = re.sub(r"^(?:what is|who is|explain|tell me about|kya hai|kaun hai|kaise|how to|define)\s+", "", prompt.strip(), flags=re.I).strip(" ?!.")
-        topic_title = topic[:1].upper() + topic[1:] if topic else "Your Query"
+        raw = prompt.strip()
+        low = raw.lower()
+        is_hi = self._detect_hinglish(raw)
 
-        # Blend top-2 closest learned concepts from our own neural weights
-        insights = []
+        # Clean core subject
+        subject = re.sub(
+            r"^(?:what is|who is|how to|how does|why is|explain|tell me about|difference between|compare|kya hai|kaun hai|kaise|kase|samjhao|batao|define)\s+",
+            "", raw, flags=re.I
+        ).strip(" ?!.")
+        title = subject[:1].upper() + subject[1:] if subject else "Analysis"
+
+        # Pull semantic anchor from trained neural weights if relevant
+        anchor = ""
         for idx in top_indices[:2]:
-            if float(scores[idx]) > 0.12:
-                first_para = self.knowledge_a[idx].split("\n")[0].strip()
-                insights.append(first_para)
+            if float(scores[idx]) > 0.14:
+                anchor = self.knowledge_a[idx].split("\n")[0].strip()
+                break
 
-        synthesis = (
-            f"### {topic_title}\n"
-            f"**{topic_title}** ko samajhne ke liye ise **3 core steps** mein dekhte hain:\n\n"
-            f"1. **Core Concept:** {topic_title} ka mukhya uddeshya kisi specific problem ya process ko structured aur efficient tareeke se solve karna hota hai.\n"
-            f"2. **Practical Working:** Real-world systems mein iske inputs, logic rules, aur output flow ko step-by-step optimize kiya jata hai taaki accuracy aur speed dono bani rahein.\n"
-            f"3. **Best Approach:** Agar aap ise implement ya seekhna chahte hain, toh pehle ek chhote working prototype se shuru karein aur phir edge-cases handle karein."
-        )
-        if insights:
-            synthesis += f"\n\n**Related Neural Context:**\n- {insights[0]}"
-        return synthesis
+        # Mode A: Comparison ("vs" / "difference" / "antar")
+        if any(w in low for w in [" vs ", "versus", "difference", "antar", "better"]):
+            parts = re.split(r"\b(?:vs|versus|and|aur)\b", subject, maxsplit=1, flags=re.I)
+            a_item = parts[0].strip().title() if len(parts) > 0 else "Option A"
+            b_item = parts[1].strip().title() if len(parts) > 1 else "Option B"
+            if is_hi:
+                return (
+                    f"**{a_item} aur {b_item}** dono ke apne specific use-cases aur strengths hain:\n\n"
+                    f"### 1. {a_item}\n"
+                    f"- **Core Focus:** Speed, simplicity, aur direct execution ke liye best.\n"
+                    f"- **Kab Chunein:** Jab aapko fast setup aur lightweight architecture chahiye.\n\n"
+                    f"### 2. {b_item}\n"
+                    f"- **Core Focus:** Deep scalability, customization, aur complex workflows ke liye strong.\n"
+                    f"- **Kab Chunein:** Jab aapka project bada ho aur long-term control chahiye."
+                )
+            return (
+                f"Choosing between **{a_item}** and **{b_item}** depends on your project scale and constraints:\n\n"
+                f"### {a_item}\n"
+                f"- **Strengths:** Faster initial setup, lower overhead, and simpler mental model.\n"
+                f"- **Best For:** Rapid prototypes and focused workloads.\n\n"
+                f"### {b_item}\n"
+                f"- **Strengths:** Greater flexibility, modular control, and production scalability.\n"
+                f"- **Best For:** Multi-layered systems requiring custom architecture."
+            )
+
+        # Mode B: How-To / Step-by-Step Guide ("kaise" / "how to" / "steps")
+        if any(w in low for w in ["kaise", "kase", "how to", "how do", "steps", "tarika", "tareeka"]):
+            if is_hi:
+                out = (
+                    f"**{title}** ko sahi tareeke se complete karne ke liye yeh **4 practical steps** follow karein:\n\n"
+                    f"1. **Goal & Inputs Clear Karein:** Sabse pehle define karein ki final output kya chahiye aur uske liye kaun se tools ya data required hain.\n"
+                    f"2. **Core Structure Banayein:** Ek clean, modular base taiyar karein taaki har part independently test ho sake.\n"
+                    f"3. **Edge-Cases & Security Check:** Invalid inputs aur errors ko pehle hi handle karein taaki system crash na ho.\n"
+                    f"4. **Test & Optimize:** Real inputs ke saath test karke speed aur performance ko fine-tune karein."
+                )
+            else:
+                out = (
+                    f"Here is a clear, step-by-step approach to **{title}**:\n\n"
+                    f"1. **Define Scope & Inputs:** Clarify the exact requirements, constraints, and expected output before starting.\n"
+                    f"2. **Build a Minimal Core:** Start with a clean, working baseline structure rather than over-engineering early.\n"
+                    f"3. **Handle Edge Cases & Security:** Validate all inputs and isolate failure points so the workflow remains reliable.\n"
+                    f"4. **Verify & Iterate:** Test under realistic conditions and optimize bottlenecks."
+                )
+            if anchor:
+                out += f"\n\n**Related Insight:** {anchor}"
+            return out
+
+        # Mode C: Deep Concept Explanation (Default Claude Structured Style)
+        if is_hi:
+            out = (
+                f"**{title}** ek structured concept hai jise samajhne ke liye iske **3 core layers** dekhte hain:\n\n"
+                f"- **Yeh Kya Hai:** {title} kisi specific problem ko systematic logic aur rules ke zariye solve karne ka framework hai.\n"
+                f"- **Kaise Kaam Karta Hai:** Yeh raw input ko process karke meaningful patterns nikalta hai aur accurate output generate karta hai.\n"
+                f"- **Practical Use:** Modern software, automation, aur decision-making systems mein iska use speed aur reliability badhane ke liye hota hai."
+            )
+        else:
+            out = (
+                f"**{title}** can be understood clearly across three core dimensions:\n\n"
+                f"- **Core Definition:** {title} is a structured mechanism designed to process inputs reliably and produce predictable, high-value outcomes.\n"
+                f"- **How It Works:** It breaks complex problems into smaller logical components, applies domain rules, and verifies the result.\n"
+                f"- **Practical Impact:** When applied properly, it reduces manual effort, improves accuracy, and scales cleanly."
+            )
+        if anchor:
+            out += f"\n\n**Connected Knowledge:** {anchor}"
+        return out
 
     def reason_and_reply(self, prompt: str, tokenizer: OwnTokenizer, history=None, model_name: str = "ultragods-0.1s") -> str:
         raw, low = prompt.strip(), prompt.strip().lower()
