@@ -1,5 +1,5 @@
-import os, re, ast, html, json, time, operator, subprocess
-from urllib.parse import quote_plus, unquote
+import os, re, ast, html, json, time, zipfile, operator, subprocess
+from urllib.parse import unquote
 from datetime import datetime
 import requests
 import numpy as np
@@ -18,9 +18,7 @@ class OwnTokenizer:
             self.itos = {i: w for i, w in enumerate(vocab)}
             self.vocab_size = len(vocab)
         else:
-            self.stoi = {}
-            self.itos = {}
-            self.vocab_size = 0
+            self.stoi, self.itos, self.vocab_size = {}, {}, 0
 
     def tokenize(self, s: str):
         return re.findall(r"[a-z0-9_]+|[^\w\s]", s.lower().strip())
@@ -31,22 +29,25 @@ class OwnTokenizer:
     def decode(self, ids):
         return " ".join([self.itos.get(i, "") for i in ids if i > 1])
 
-OPS = {
-    ast.Add: operator.add, ast.Sub: operator.sub,
-    ast.Mult: operator.mul, ast.Div: operator.truediv,
-    ast.Pow: operator.pow, ast.Mod: operator.mod, ast.USub: operator.neg
-}
+OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv, ast.Pow: operator.pow, ast.Mod: operator.mod, ast.USub: operator.neg}
 
 def safe_math_eval(expr: str):
     def _eval(node):
-        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
-            return node.value
-        elif isinstance(node, ast.BinOp) and type(node.op) in OPS:
-            return OPS[type(node.op)](_eval(node.left), _eval(node.right))
-        elif isinstance(node, ast.UnaryOp) and type(node.op) in OPS:
-            return OPS[type(node.op)](_eval(node.operand))
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)): return node.value
+        if isinstance(node, ast.BinOp) and type(node.op) in OPS: return OPS[type(node.op)](_eval(node.left), _eval(node.right))
+        if isinstance(node, ast.UnaryOp) and type(node.op) in OPS: return OPS[type(node.op)](_eval(node.operand))
         raise ValueError("Unsupported")
     return _eval(ast.parse(expr, mode="eval").body)
+
+HYPER_CODE = {
+    "3d_game": "### Playable 3D WebGL Runner (Three.js)\n```html\n<!DOCTYPE html><html><head><title>Jilowa 3D</title><style>body{margin:0;overflow:hidden;background:#050505}#hud{position:fixed;top:16px;left:16px;color:#38bdf8;font:700 18px sans-serif}</style><script src=\"https://cloudflare.com\"></script></head><body><div id=\"hud\">Score: <span id=\"sc\">0</span> | Left/Right Arrows</div><script>const s=new THREE.Scene(),c=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,0.1,1000),r=new THREE.WebGLRenderer({antialias:true});r.setSize(innerWidth,innerHeight);document.body.appendChild(r.domElement);const l=new THREE.DirectionalLight(0xffffff,1.2);l.position.set(5,10,7);s.add(l);const p=new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshStandardMaterial({color:0xd97757}));s.add(p);c.position.set(0,3,7);c.lookAt(0,0,0);const e=new THREE.Mesh(new THREE.BoxGeometry(1.2,1.2,1.2),new THREE.MeshStandardMaterial({color:0x38bdf8}));e.position.z=-25;s.add(e);let sc=0;onkeydown=k=>{if(k.key==='ArrowLeft'&&p.position.x>-3)p.position.x--;if(k.key==='ArrowRight'&&p.position.x<3)p.position.x++;};function loop(){requestAnimationFrame(loop);e.position.z+=0.35;p.rotation.y+=0.04;if(e.position.z>6){e.position.z=-25;e.position.x=Math.floor(Math.random()*7)-3;sc+=10;document.getElementById('sc').innerText=sc;}if(p.position.distanceTo(e.position)<1.1){sc=0;e.position.z=-25;document.getElementById('sc').innerText='Hit! 0';}r.render(s,c);}loop();</script></body></html>\n```",
+    "website": "### Modern SaaS Website (HTML + CSS + JS)\n```html\n<!DOCTYPE html><html><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>body{margin:0;background:#09090b;color:#f4f4f5;font-family:system-ui;text-align:center;padding:80px 20px}h1{font-size:40px;color:#d97757}.btn{background:#d97757;color:#fff;padding:12px 24px;border:none;border-radius:8px;font-weight:600;cursor:pointer}</style></head><body><h1>Jilowa AI hyper-1s</h1><p>Sub-second autonomous neural engine.</p><button class=\"btn\" onclick=\"alert('Active!')\">Get Started</button></body></html>\n```",
+    "python": "### Python FastAPI Server\n```python\nfrom fastapi import FastAPI\napp = FastAPI()\n\n@app.post('/v1/run')\nasync def run(data: dict):\n    return {'model': 'hyper-1s', 'status': 'ok', 'input': data}\n```",
+    "cpp": "### C++17 Fast Vector Compute\n```cpp\n#include <iostream>\n#include <vector>\nint main(){ std::vector<int> v={1,2,3,4}; int s=0; for(int x:v) s+=x; std::cout<<s<<std::endl; return 0; }\n```",
+    "java": "### Java Concurrent Engine\n```java\npublic class Jilowa { public static void main(String[] a){ System.out.println(\"Jilowa hyper-1s Ready\"); } }\n```",
+    "rust": "### Rust Fast Compute\n```rust\nfn main(){ let sum: i32 = (1..=10).map(|x| x*x).sum(); println!(\"{}\", sum); }\n```",
+    "sql": "### SQL Indexed Schema\n```sql\nCREATE TABLE logs (id SERIAL PRIMARY KEY, model VARCHAR(20), tokens INT, ts TIMESTAMP DEFAULT NOW());\n```"
+}
 
 class OwnBrainModel:
     def __init__(self, vocab_size: int, embed_dim: int = 128):
@@ -54,23 +55,17 @@ class OwnBrainModel:
         self.embed_dim = embed_dim
         np.random.seed(42)
         self.W_emb = np.random.randn(self.vocab_size, embed_dim) * 0.15
-        self.knowledge_q = []
-        self.knowledge_a = []
-        self.q_matrix = None
+        self.knowledge_q, self.knowledge_a, self.q_matrix = [], [], None
 
     def _embed_text(self, text: str, tokenizer: OwnTokenizer):
         tokens = tokenizer.tokenize(text)
-        if not tokens:
-            return np.zeros(self.embed_dim)
+        if not tokens: return np.zeros(self.embed_dim)
         vecs = []
         for t in tokens:
             tid = tokenizer.stoi.get(t, -1)
-            weight = 1.0 + (0.3 * min(len(t), 8))
-            if 0 <= tid < len(self.W_emb):
-                vecs.append(self.W_emb[tid] * weight)
-            else:
-                rng = np.random.RandomState(abs(hash(t)) % (10 ** 6))
-                vecs.append(rng.randn(self.embed_dim) * 0.12 * weight)
+            w = 1.0 + (0.3 * min(len(t), 8))
+            if 0 <= tid < len(self.W_emb): vecs.append(self.W_emb[tid] * w)
+            else: vecs.append(np.random.RandomState(abs(hash(t)) % 1000000).randn(self.embed_dim) * 0.12 * w)
         v = np.mean(vecs, axis=0)
         return v / (np.linalg.norm(v) + 1e-8)
 
@@ -81,247 +76,148 @@ class OwnBrainModel:
             for q_txt, a_txt in pairs_text:
                 q_ids = [i for i in tokenizer.encode(q_txt) if i > 1]
                 a_ids = [i for i in tokenizer.encode(a_txt) if i > 1]
-                if not q_ids or not a_ids:
-                    continue
+                if not q_ids or not a_ids: continue
                 diff = np.mean(self.W_emb[a_ids], axis=0) - np.mean(self.W_emb[q_ids], axis=0)
-                for idx in q_ids:
-                    self.W_emb[idx] += lr * diff
-                for idx in a_ids:
-                    self.W_emb[idx] -= (lr * 0.5) * diff
+                for idx in q_ids: self.W_emb[idx] += lr * diff
+                for idx in a_ids: self.W_emb[idx] -= (lr * 0.5) * diff
         self._rebuild_matrix(tokenizer)
 
     def _rebuild_matrix(self, tokenizer: OwnTokenizer):
-        if not self.knowledge_q:
-            self.q_matrix = None
-            return
-        self.q_matrix = np.vstack([self._embed_text(q, tokenizer) for q in self.knowledge_q])
+        self.q_matrix = np.vstack([self._embed_text(q, tokenizer) for q in self.knowledge_q]) if self.knowledge_q else None
 
-    def add_live_knowledge(self, question: str, answer: str, tokenizer: OwnTokenizer):
-        self.knowledge_q.append(question.strip())
-        self.knowledge_a.append(answer.strip())
+    def add_live_knowledge(self, q: str, a: str, tokenizer: OwnTokenizer):
+        self.knowledge_q.append(q.strip())
+        self.knowledge_a.append(a.strip())
         self._rebuild_matrix(tokenizer)
 
-    # --- TOOL 1: REAL-TIME WEB SEARCH (<3.5s) ---
     def tool_web_search(self, query: str) -> str:
         try:
-            url = "https://duckduckgo.com"
-            headers = {"User-Agent": "Mozilla/5.0 (Linux; Android 14) JilowaAI/4.0"}
-            r = requests.post(url, data={"q": query}, headers=headers, timeout=3.5)
+            r = requests.post("https://duckduckgo.com", data={"q": query}, headers={"User-Agent": "Mozilla/5.0 Jilowa/4.0"}, timeout=2.5)
             titles = re.findall(r'<a rel="nofollow" href="([^"]+)" class=\'result-link\'>(.*?)</a>', r.text, re.S)
-            snippets = re.findall(r'<td class=\'result-snippet\'>(.*?)</td>', r.text, re.S)
-
-            if not titles:
-                return f"Web search complete for `{query}`, lekin koi direct snippet nahi mila. Try simpler keywords."
-
-            out = [f"### Live Web Search Results: `{query}`\n"]
-            for idx in range(min(4, len(titles))):
-                raw_link, raw_title = titles[idx]
-                clean_title = re.sub(r'<.*?>', '', html.unescape(raw_title)).strip()
-                clean_snip = re.sub(r'<.*?>', '', html.unescape(snippets[idx])).strip() if idx < len(snippets) else ""
-                if "uddg=" in raw_link:
-                    raw_link = unquote(raw_link.split("uddg=")[1].split("&")[0])
-                out.append(f"**{idx+1}. {clean_title}**\n{clean_snip}\nSource: {raw_link}\n")
+            snips = re.findall(r'<td class=\'result-snippet\'>(.*?)</td>', r.text, re.S)
+            if not titles: return f"### Web Search: `{query}`\nNo direct results found."
+            out = [f"### Live Web Search (`hyper-1s`): `{query}`\n"]
+            for i in range(min(4, len(titles))):
+                link, title = titles[i]
+                if "uddg=" in link: link = unquote(link.split("uddg=")[1].split("&")[0])
+                t_clean = re.sub(r'<.*?>', '', html.unescape(title)).strip()
+                s_clean = re.sub(r'<.*?>', '', html.unescape(snips[i])).strip() if i < len(snips) else ""
+                out.append(f"**{i+1}. {t_clean}**\n{s_clean}\nURL: {link}\n")
             return "\n".join(out)
         except Exception as e:
-            return f"Web search timeout/error: {str(e)}"
+            return f"Web search error: {e}"
 
-    # --- TOOL 2: WEBSITE OPEN, READ & SCANNER (<3.5s) ---
     def tool_scan_website(self, target_url: str) -> str:
-        if not target_url.startswith(("http://", "https://")):
-            target_url = "https://" + target_url
+        if not target_url.startswith(("http://", "https://")): target_url = "https://" + target_url
         try:
             t0 = time.time()
-            headers = {"User-Agent": "Mozilla/5.0 JilowaWebScanner/4.0"}
-            r = requests.get(target_url, headers=headers, timeout=3.5)
+            r = requests.get(target_url, headers={"User-Agent": "Mozilla/5.0 JilowaScanner/4.0"}, timeout=2.5)
             ms = int((time.time() - t0) * 1000)
             body = r.text
-
-            title_m = re.search(r'<title[^>]*>(.*?)</title>', body, re.I | re.S)
-            title = html.unescape(title_m.group(1)).strip() if title_m else "No Title"
-
-            desc_m = re.search(r'<meta[^>]+name=["\']description["\'][^>]+content=["\'](.*?)["\']', body, re.I | re.S)
-            desc = html.unescape(desc_m.group(1)).strip() if desc_m else "No Meta Description"
-
-            headings = [re.sub(r'<.*?>', '', html.unescape(h)).strip() for h in re.findall(r'<h[12][^>]*>(.*?)</h[12]>', body, re.I | re.S)][:5]
-            links_count = len(re.findall(r'<a\s+[^>]*href=', body, re.I))
-            scripts_count = len(re.findall(r'<script', body, re.I))
-
-            # Clean readable text preview
-            text_only = re.sub(r'<(script|style)[^>]*>.*?</\1>', '', body, flags=re.I | re.S)
-            text_only = re.sub(r'<[^>]+>', ' ', text_only)
-            text_only = re.sub(r'\s+', ' ', html.unescape(text_only)).strip()[:320]
-
-            sec_headers = [h for h in ["strict-transport-security", "content-security-policy", "x-frame-options"] if h in {k.lower() for k in r.headers}]
-
-            return (
-                f"### Website Scan Report: `{target_url}`\n"
-                f"- **HTTP Status:** `{r.status_code}` (Loaded in `{ms}ms`)\n"
-                f"- **Page Title:** {title}\n"
-                f"- **Meta Description:** {desc}\n"
-                f"- **Links / Scripts:** `{links_count}` links | `{scripts_count}` scripts\n"
-                f"- **Security Headers Found:** `{', '.join(sec_headers) if sec_headers else 'None'}`\n"
-                f"- **Top Headings:** {', '.join(headings) if headings else 'None'}\n\n"
-                f"**Readable Content Preview:**\n> {text_only}..."
-            )
+            tm = re.search(r'<title[^>]*>(.*?)</title>', body, re.I | re.S)
+            title = html.unescape(tm.group(1)).strip() if tm else "No Title"
+            links_c = len(re.findall(r'<a\s+[^>]*href=', body, re.I))
+            scripts_c = len(re.findall(r'<script', body, re.I))
+            sec_h = [h for h in ["strict-transport-security", "content-security-policy", "x-frame-options"] if h in {k.lower() for k in r.headers}]
+            txt = re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', re.sub(r'<(script|style)[^>]*>.*?</\1>', '', body, flags=re.I|re.S)))).strip()[:280]
+            return f"### Website Scan: `{target_url}`\n- **Status:** `{r.status_code}` (`{ms}ms`)\n- **Title:** {title}\n- **Links/Scripts:** `{links_c}` / `{scripts_c}`\n- **Security Headers:** `{', '.join(sec_h) if sec_h else 'None'}`\n\n> {txt}..."
         except Exception as e:
-            return f"Website scan failed for `{target_url}`: {str(e)}"
+            return f"Website scan error: {e}"
 
-    # --- TOOL 3: SANDBOXED CLI & CODE EXECUTION (<3s) ---
-    def tool_run_cli_or_code(self, raw_cmd: str) -> str:
-        # Block dangerous commands to protect server secrets
-        forbidden = ["env", "printenv", "mongo", "hf_", "rm -rf", "curl", "wget", "cat /", "proc/", "import os", "import subprocess", "open("]
-        low_c = raw_cmd.lower()
-        if any(bad in low_c for bad in forbidden):
-            return "Security Block: System environment, network, and root filesystem commands are restricted in the public sandbox."
-
+    def tool_run_cli(self, cmd: str) -> str:
+        if any(b in cmd.lower() for b in ["env", "mongo", "hf_", "rm -rf", "curl", "wget", "cat /", "proc/", "import os", "subprocess", "open("]):
+            return "Security Block: Restricted command in sandbox."
         try:
-            # If user wrote Python code or python command
-            if raw_cmd.startswith(("python ", "python3 ")):
-                cmd_list = ["python3", "-c", raw_cmd.split(" ", 1)[1].strip("'\"")]
-            elif any(kw in raw_cmd for kw in ["print(", "def ", "for ", "import math", "import json"]):
-                cmd_list = ["python3", "-c", raw_cmd]
+            if cmd.startswith(("python ", "python3 ")): clist = ["python3", "-c", cmd.split(" ", 1)[1].strip("'\"")]
+            elif any(k in cmd for k in ["print(", "def ", "for ", "import math", "import json"]): clist = ["python3", "-c", cmd]
             else:
-                # Safe shell utilities inside sandbox directory
-                allowed_bins = ("ls", "pwd", "echo", "date", "uname", "wc", "head", "tail", "cat")
-                first_word = raw_cmd.split()[0]
-                if first_word not in allowed_bins:
-                    return f"Sandbox CLI supports `{', '.join(allowed_bins)}` or Python code execution (`print(2+2)`)."
-                cmd_list = raw_cmd.split()
-
-            proc = subprocess.run(
-                cmd_list,
-                cwd=SANDBOX_DIR,
-                env={"PATH": "/usr/local/bin:/usr/bin:/bin"},
-                capture_output=True,
-                text=True,
-                timeout=3
-            )
-            out = (proc.stdout or proc.stderr or "(No output)").strip()[:1000]
-            return f"### Sandbox Execution Output (Exit `{proc.returncode}`)\n```text\n{out}\n```"
-        except subprocess.TimeoutExpired:
-            return "Execution stopped: 3-second sandbox timeout exceeded."
+                if cmd.split()[0] not in ("ls", "pwd", "echo", "date", "uname", "wc", "head", "tail", "cat"):
+                    return "Allowed CLI: `ls, pwd, echo, date, cat` or Python code (`print(2+2)`)."
+                clist = cmd.split()
+            p = subprocess.run(clist, cwd=SANDBOX_DIR, env={"PATH": "/usr/local/bin:/usr/bin:/bin"}, capture_output=True, text=True, timeout=2.5)
+            return f"### CLI Output (Exit `{p.returncode}`)\n```text\n{(p.stdout or p.stderr or '(empty)').strip()[:900]}\n```"
         except Exception as e:
-            return f"Execution Error: {str(e)}"
+            return f"Execution Error: {e}"
 
-    # --- TOOL 4: SANDBOX FILE READ / WRITE / CHECK ---
-    def tool_file_ops(self, raw: str) -> str:
+    def tool_files(self, raw: str) -> str:
         low = raw.lower()
-        if low.startswith("list files") or low == "files":
-            files = os.listdir(SANDBOX_DIR)
-            return f"### Sandbox Workspace Files\n`{', '.join(files) if files else 'No files yet'}`"
-
-        write_m = re.match(r'write\s+([a-zA-Z0-9_\-\.]+)\s*:\s*(.+)', raw, re.I | re.S)
-        if write_m:
-            fname, content = write_m.group(1), write_m.group(2)
-            fpath = os.path.join(SANDBOX_DIR, fname)
-            with open(fpath, "w", encoding="utf-8") as f:
-                f.write(content)
-            return f"File **`{fname}`** saved (`{len(content)}` bytes) in sandbox workspace."
-
-        read_m = re.match(r'(?:read|check)\s+([a-zA-Z0-9_\-\.]+)', raw, re.I)
-        if read_m:
-            fname = read_m.group(1)
-            fpath = os.path.join(SANDBOX_DIR, fname)
-            if not os.path.exists(fpath):
-                return f"File `{fname}` not found in sandbox."
-            data = open(fpath, "r", encoding="utf-8").read()[:1000]
-            return f"### File Content: `{fname}`\n```\n{data}\n```"
+        if low.startswith(("list files", "files")):
+            return f"### Sandbox Files\n`{', '.join(os.listdir(SANDBOX_DIR)) or 'Empty'}`"
+        wm = re.match(r'write\s+(?:file\s+)?([a-zA-Z0-9_\-\.]+)\s*:\s*(.+)', raw, re.I | re.S)
+        if wm:
+            fn, ct = os.path.basename(wm.group(1)), wm.group(2)
+            open(os.path.join(SANDBOX_DIR, fn), "w", encoding="utf-8").write(ct)
+            return f"File **`{fn}`** saved (`{len(ct)}` bytes)."
+        exm = re.match(r'extract\s+(?:file\s+)?([a-zA-Z0-9_\-\.]+\.zip)', raw, re.I)
+        if exm:
+            zp = os.path.join(SANDBOX_DIR, os.path.basename(exm.group(1)))
+            if not os.path.exists(zp): return "Zip not found."
+            with zipfile.ZipFile(zp, 'r') as zf:
+                ns = [n for n in zf.namelist() if not n.startswith("/") and ".." not in n][:25]
+                zf.extractall(SANDBOX_DIR, members=ns)
+            return f"Extracted: `{', '.join(ns)}`"
+        scm = re.match(r'(?:scan|check)\s+(?:file\s+)?([a-zA-Z0-9_\-\.]+)', raw, re.I)
+        if scm:
+            fn = os.path.basename(scm.group(1))
+            fp = os.path.join(SANDBOX_DIR, fn)
+            if not os.path.exists(fp): return f"File `{fn}` not found."
+            d = open(fp, encoding="utf-8", errors="ignore").read()
+            st = "Valid Python" if fn.endswith(".py") else f"{len(d)} bytes"
+            if fn.endswith(".py"):
+                try: ast.parse(d)
+                except SyntaxError as se: st = f"SyntaxError line {se.lineno}"
+            return f"### File Scan: `{fn}`\n- **Status:** `{st}`\n- **Security:** `{'Risky call' if any(x in d for x in ['eval(','exec(','os.system']) else 'Clean'}`"
+        rdm = re.match(r'(?:open|read)\s+(?:file\s+)?([a-zA-Z0-9_\-\.]+)', raw, re.I)
+        if rdm:
+            fn = os.path.basename(rdm.group(1))
+            fp = os.path.join(SANDBOX_DIR, fn)
+            if not os.path.exists(fp): return f"File `{fn}` not found."
+            return f"### File: `{fn}`\n```\n{open(fp, encoding='utf-8', errors='ignore').read()[:1000]}\n```"
         return ""
 
-    # --- MASTER AGENTIC ROUTER ---
-    def reason_and_reply(self, prompt: str, tokenizer: OwnTokenizer, history=None) -> str:
-        raw = prompt.strip()
-        low = raw.lower()
-
-        # 1. File Read / Write / Check
-        if low.startswith(("write ", "read ", "check ", "list files")):
-            f_res = self.tool_file_ops(raw)
-            if f_res:
-                return f_res
-
-        # 2. Website Open & Scan (detects URL or scan/open command)
-        url_match = re.search(r'(https?://[^\s]+|[a-zA-Z0-9\-]+\.(?:com|in|org|net|io|app|space|ai)[^\s]*)', raw)
-        if url_match and any(w in low for w in ["scan", "open", "check", "read", "website", "url", "http"]):
-            return self.tool_scan_website(url_match.group(1))
-
-        # 3. Live Web Search
+    def reason_and_reply(self, prompt: str, tokenizer: OwnTokenizer, history=None, model_name: str = "hyper-1s") -> str:
+        raw, low = prompt.strip(), prompt.strip().lower()
+        if low.startswith(("write ", "read ", "open file ", "check ", "scan file ", "extract ", "list files")):
+            f = self.tool_files(raw)
+            if f: return f
+        um = re.search(r'(https?://[^\s]+|[a-zA-Z0-9\-]+\.(?:com|in|org|net|io|app|space|ai)[^\s]*)', raw)
+        if um and any(w in low for w in ["scan", "open", "check", "read", "website", "url", "http"]):
+            return self.tool_scan_website(um.group(1))
         if low.startswith(("search ", "web search ", "google ", "find ")):
-            q = re.sub(r'^(?:web\s+search|search|google|find)\s+', '', raw, flags=re.I).strip()
-            return self.tool_web_search(q)
-
-        # 4. CLI Command & Code Execution
+            return self.tool_web_search(re.sub(r'^(?:web\s+search|search|google|find)\s+', '', raw, flags=re.I).strip())
         if low.startswith(("run ", "cli ", "exec ")):
-            cmd = re.sub(r'^(?:run|cli|exec)\s+', '', raw, flags=re.I).strip()
-            return self.tool_run_cli_or_code(cmd)
-
-        # 5. Math & Percentage Reasoning
-        pct_match = re.search(r'(\d+(?:\.\d+)?)\s*%\s*(?:of|ka)\s*(\d+(?:\.\d+)?)', low)
-        if pct_match:
-            p, val = float(pct_match.group(1)), float(pct_match.group(2))
-            res = (p / 100.0) * val
-            res = int(res) if res.is_integer() else round(res, 4)
-            return f"**Calculation:** `({p}/100) × {val}` = **`{res}`**"
-
+            return self.tool_run_cli(re.sub(r'^(?:run|cli|exec)\s+', '', raw, flags=re.I).strip())
         for m in re.findall(r'[0-9\+\-\*\/\(\)\.\s\^%]+', low):
-            clean_m = m.strip().replace("^", "**")
-            if any(op in clean_m for op in ["+", "-", "*", "/", "%"]) and any(ch.isdigit() for ch in clean_m):
+            cm = m.strip().replace("^", "**")
+            if any(op in cm for op in ["+", "-", "*", "/", "%"]) and any(c.isdigit() for c in cm):
                 try:
-                    ans = safe_math_eval(clean_m)
-                    ans = int(ans) if isinstance(ans, float) and ans.is_integer() else round(ans, 6)
-                    return f"**Math Result:** `{clean_m}` = **`{ans}`**"
-                except Exception:
-                    pass
-
-        # 6. Instant Code Synthesis
-        if any(k in low for k in ["code", "program", "script", "banao", "likho"]) and any(l in low for l in ["python", "html", "javascript", "js", "mongo"]):
-            if "python" in low:
-                return "### Python FastAPI Server\n```python\nfrom fastapi import FastAPI\napp = FastAPI()\n\n@app.get('/')\ndef root():\n    return {'status': 'ok', 'ai': 'Jilowa-v4'}\n```"
-            if "html" in low:
-                return "### Modern HTML Starter\n```html\n<!DOCTYPE html>\n<html><body style='background:#0b0b0c;color:#fff;font-family:sans-serif'><h1>Jilowa AI v4</h1></body></html>\n```"
-            if "javascript" in low or "js" in low:
-                return "### JavaScript Fetch Snippet\n```javascript\nconst res = await fetch('/api/chat', { method: 'POST', body: JSON.stringify({ prompt: 'hi' }) });\nconsole.log(await res.json());\n```"
-
-        # 7. Fast Neural Vector + Keyword Matching
-        query_text = raw
-        if history and len(raw.split()) <= 4:
-            last_q = history[-1].get("prompt", "")
-            if last_q:
-                query_text = f"{last_q} {raw}"
-
-        if self.q_matrix is not None and len(self.knowledge_q) > 0:
-            q_vec = self._embed_text(query_text, tokenizer)
-            scores = np.dot(self.q_matrix, q_vec)
-            q_words = set(tokenizer.tokenize(query_text))
+                    ans = safe_math_eval(cm)
+                    return f"**Math (`{model_name}`):** `{cm}` = **`{int(ans) if isinstance(ans, float) and ans.is_integer() else round(ans, 6)}`**"
+                except Exception: pass
+        if model_name == "hyper-1s":
+            if "3d" in low and any(w in low for w in ["game", "gem", "webgl", "three", "banao", "code"]): return HYPER_CODE["3d_game"]
+            if any(w in low for w in ["website", "landing page", "web page"]) and any(w in low for w in ["banao", "code", "create", "html"]): return HYPER_CODE["website"]
+            if any(w in low for w in ["code", "program", "script", "banao", "likho", "snippet"]):
+                for k in ["python", "cpp", "c++", "java", "rust", "sql"]:
+                    if k in low and not (k == "java" and "javascript" in low): return HYPER_CODE["cpp" if k == "c++" else k]
+        qt = f"{history[-1].get('prompt', '')} {raw}" if (history and len(raw.split()) <= 4) else raw
+        if self.q_matrix is not None and self.knowledge_q:
+            qv = self._embed_text(qt, tokenizer)
+            sc = np.dot(self.q_matrix, qv)
+            qw = set(tokenizer.tokenize(qt))
             for i, kq in enumerate(self.knowledge_q):
-                k_words = set(tokenizer.tokenize(kq))
-                if q_words and k_words:
-                    scores[i] += 0.50 * (len(q_words & k_words) / max(len(q_words | k_words), 1))
-            best_idx = int(np.argmax(scores))
-            if float(scores[best_idx]) >= 0.34:
-                return self.knowledge_a[best_idx]
-
-        # 8. Smart Web Search Auto-Fallback for Unknown Questions
-        if len(raw.split()) >= 2:
-            return self.tool_web_search(raw)
-
-        return "Main **Jilowa AI v4** hoon! Mujhse `search <topic>`, `scan <url>`, `run <python/cli>`, ya `write file.txt: content` try karein."
+                kw = set(tokenizer.tokenize(kq))
+                if qw and kw: sc[i] += 0.5 * (len(qw & kw) / max(len(qw | kw), 1))
+            bi = int(np.argmax(sc))
+            if float(sc[bi]) >= 0.34: return self.knowledge_a[bi]
+        return self.tool_web_search(raw) if len(raw.split()) >= 2 else f"Main **Jilowa {model_name}** hoon! Try `3d game banao`, `search <topic>`, `scan <url>`, ya `run print(2+2)`."
 
     def save(self, filepath="own_brain_v1.json"):
-        with open(filepath, "w", encoding="utf-8") as f:
-            json.dump({
-                "vocab_size": self.vocab_size,
-                "embed_dim": self.embed_dim,
-                "W_emb": self.W_emb.tolist(),
-                "knowledge_q": self.knowledge_q,
-                "knowledge_a": self.knowledge_a
-            }, f)
+        json.dump({"vocab_size": self.vocab_size, "embed_dim": self.embed_dim, "W_emb": self.W_emb.tolist(), "knowledge_q": self.knowledge_q, "knowledge_a": self.knowledge_a}, open(filepath, "w", encoding="utf-8"))
 
     @classmethod
     def load(cls, filepath="own_brain_v1.json"):
-        with open(filepath, "r", encoding="utf-8") as f:
-            d = json.load(f)
+        d = json.load(open(filepath, "r", encoding="utf-8"))
         m = cls(int(d["vocab_size"]), int(d["embed_dim"]))
-        m.W_emb = np.array(d["W_emb"])
-        m.knowledge_q = d.get("knowledge_q", [])
-        m.knowledge_a = d.get("knowledge_a", [])
+        m.W_emb, m.knowledge_q, m.knowledge_a = np.array(d["W_emb"]), d.get("knowledge_q", []), d.get("knowledge_a", [])
         return m
