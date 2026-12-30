@@ -1,3 +1,4 @@
+from zoneinfo import ZoneInfo
 from ultra_lib import ULTRA_ARTIFACTS
 ULTRA_CACHE = {}
 import os, re, tempfile, ast, html, json, time, zipfile, operator, subprocess
@@ -91,6 +92,56 @@ class OwnBrainModel:
         self.knowledge_q.append(q.strip())
         self.knowledge_a.append(a.strip())
         self._rebuild_matrix(tokenizer)
+
+    def tool_realtime_answer(self, query: str, model_name: str) -> str:
+        clean_q = re.sub(r"^(?:what is|who is|explain|tell me about|kya hai|kaun hai|define)\s+", "", query.strip(), flags=re.I).strip(" ?!.")
+        sections = []
+
+        # A. Live Wikipedia Summary API (Fast, factual, zero dummy data)
+        try:
+            wiki_slug = clean_q.replace(" ", "_")
+            wr = requests.get(
+                f"https://wikipedia.org{wiki_slug}",
+                headers={"User-Agent": "JilowaNeuralEngine/4.0 (contact@jilowa.ai)"},
+                timeout=2.2
+            )
+            if wr.status_code == 200:
+                wd = wr.json()
+                extract = wd.get("extract", "").strip()
+                title = wd.get("title", clean_q)
+                if extract and wd.get("type") != "disambiguation":
+                    sections.append(f"### {title}\n{extract}")
+        except Exception:
+            pass
+
+        # B. Live Web Search Snippets (Real-time web intelligence)
+        try:
+            sr = requests.post(
+                "https://duckduckgo.com",
+                data={"q": query},
+                headers={"User-Agent": "Mozilla/5.0 (Linux; Android 14) JilowaAI/4.0"},
+                timeout=2.5
+            )
+            titles = re.findall(r'<a rel="nofollow" href="([^"]+)" class=\'result-link\'>(.*?)</a>', sr.text, re.S)
+            snips = re.findall(r'<td class=\'result-snippet\'>(.*?)</td>', sr.text, re.S)
+            web_points = []
+            for i in range(min(3, len(titles))):
+                link, raw_t = titles[i]
+                if "uddg=" in link:
+                    link = unquote(link.split("uddg=")[1].split("&")[0])
+                t_clean = re.sub(r'<.*?>', '', html.unescape(raw_t)).strip()
+                s_clean = re.sub(r'<.*?>', '', html.unescape(snips[i])).strip() if i < len(snips) else ""
+                if s_clean:
+                    web_points.append(f"- **{t_clean}:** {s_clean} ([Source]({link}))")
+            if web_points:
+                sections.append("### Live Web Insights\n" + "\n".join(web_points))
+        except Exception:
+            pass
+
+        if sections:
+            return "\n\n".join(sections)
+
+        return f"### Real-Time Analysis (`{model_name}`)\nMaine `{query}` ke liye live web aur knowledge index check kiya. Kripya thoda aur specific keyword (jaise `search {clean_q}` ya kisi programming language ka naam) likhein taaki main exact data fetch kar sakun."
 
     def tool_web_search(self, query: str) -> str:
         try:
