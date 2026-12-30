@@ -74,6 +74,32 @@ def verify_firebase_user(id_token: str):
     except Exception:
         return None
 
+
+def auto_connect_user_fn(id_token: str):
+    user = verify_firebase_user(id_token)
+    if not user:
+        return json.dumps({"error": "Authentication Required! Please login first."})
+    uid = user["uid"]
+    email = user["email"]
+    if keys_col is not None:
+        existing = keys_col.find_one({"user_uid": {"$eq": uid}, "active": {"$eq": True}})
+        if existing:
+            return json.dumps({
+                "status": "connected",
+                "owner": existing.get("owner", "Jilowa Chat"),
+                "api_key": existing["api_key"]
+            })
+        new_key = "sk-own-" + secrets.token_hex(20)
+        now_str = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
+        owner = email.split("@")[0] if email else "JilowaUser"
+        keys_col.insert_one({
+            "user_uid": uid, "user_email": email, "owner": owner,
+            "api_key": new_key, "requests_count": 0, "prompt_tokens": 0,
+            "completion_tokens": 0, "total_tokens": 0, "active": True, "created_at": now_str
+        })
+        return json.dumps({"status": "created_and_connected", "owner": owner, "api_key": new_key})
+    return json.dumps({"error": "Database offline"})
+
 def create_key_fn(id_token: str, owner_name: str):
     user = verify_firebase_user(id_token)
     if not user:
@@ -236,6 +262,11 @@ def stream_generate_fn(api_key: str, prompt: str, model_name: str = "ultragods-0
 
 with gr.Blocks(title="Jilowa Own AI Engine (god-20b & hyper-1s)") as demo:
     gr.Markdown("# Jilowa Own AI Engine — Models: `god-20b` & `hyper-1s`")
+    with gr.Tab("Auto Connect"):
+        ac_in = gr.Textbox()
+        ac_btn = gr.Button("Connect")
+        ac_out = gr.Textbox()
+        ac_btn.click(auto_connect_user_fn, inputs=[ac_in], outputs=[ac_out], api_name="auto_connect")
     with gr.Tab("Create Key"):
         t_in, o_in = gr.Textbox(), gr.Textbox()
         k_btn = gr.Button("Create")
