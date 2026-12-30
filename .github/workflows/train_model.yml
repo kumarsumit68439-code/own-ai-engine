@@ -1,0 +1,59 @@
+name: Train Jilowa AI Model in Cloud
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'jilowa_train.jsonl'
+      - '.github/workflows/train_model.yml'
+
+jobs:
+  train-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Fine-Tuning Libraries
+        run: |
+          pip install -q torch --index-url https://pytorch.org
+          pip install -q transformers datasets peft accelerate huggingface_hub
+
+      - name: Run LoRA Fine-Tuning & Push to Hugging Face
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          python3 -c '
+          import os, json, torch
+          from datasets import load_dataset
+          from transformers import AutoTokenizer, AutoModelForCausalLM, TrainingArguments, Trainer, DataCollatorForLanguageModeling
+          from peft import LoraConfig, get_peft_model
+
+          model_id = "Qwen/Qwen2.5-0.5B-Instruct"
+          tokenizer = AutoTokenizer.from_pretrained(model_id)
+          if tokenizer.pad_token is None:
+              tokenizer.pad_token = tokenizer.eos_token
+
+          model = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype=torch.float32)
+          lora_cfg = LoraConfig(r=8, lora_alpha=16, target_modules=["q_proj", "v_proj"], lora_dropout=0.05, task_type="CAUSAL_LM")
+          model = get_peft_model(model, lora_cfg)
+
+          ds = load_dataset("json", data_files="jilowa_train.jsonl", split="train")
+          def tok_fn(ex):
+              texts = [f"<|im_start|>system\nYou are Jilowa AI, created by Sumit Jilowa.<|im_end|>\n<|im_start|>user\n{q}<|im_end|>\n<|im_start|>assistant\n{a}<|im_end|>" for q, a in zip(ex["instruction"], ex["output"])]
+              return tokenizer(texts, truncation=True, max_length=384, padding="max_length")
+
+          tok_ds = ds.map(tok_fn, batched=True, remove_columns=["instruction", "output"])
+          args = TrainingArguments(output_dir="jilowa_out", per_device_train_batch_size=4, max_steps=30, learning_rate=3e-4, logging_steps=5, save_strategy="no", report_to="none")
+          Trainer(model=model, args=args, train_dataset=tok_ds, data_collator=DataCollatorForLanguageModeling(tokenizer, mlm=False)).train()
+
+          merged = model.merge_and_unload()
+          merged.push_to_hub("sumit-orp/jilowa-brain-v1", token=os.environ["HF_TOKEN"])
+          tokenizer.push_to_hub("sumit-orp/jilowa-brain-v1", token=os.environ["HF_TOKEN"])
+          print("✅ Custom Trained Model Pushed to Hugging Face: sumit-orp/jilowa-brain-v1!")
+          '
