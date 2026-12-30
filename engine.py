@@ -1,10 +1,10 @@
-import os, re, ast, html, json, time, zipfile, operator, subprocess
+import os, re, tempfile, ast, html, json, time, zipfile, operator, subprocess
 from urllib.parse import unquote
 from datetime import datetime
 import requests
 import numpy as np
 
-SANDBOX_DIR = "/tmp/jilowa_sandbox"
+SANDBOX_DIR = os.path.join(tempfile.gettempdir(), "jilowa_sandbox")
 os.makedirs(SANDBOX_DIR, exist_ok=True)
 
 class OwnTokenizer:
