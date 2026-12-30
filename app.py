@@ -207,7 +207,7 @@ def generate_fn(api_key: str, prompt: str):
         return json.dumps({"error": err})
     return json.dumps({
         "provider": "Jilowa-Own-AI",
-        "model": "own-brain-v3-pro",
+        "model": "own-brain-v4-agentic",
         "output": reply,
         "usage": usage
     })
@@ -219,14 +219,15 @@ def stream_generate_fn(api_key: str, prompt: str):
         return
 
     # Real-Time Claude-like Chunk Streaming
-    chunks = re.findall(r'\S+\s*', reply)
+    words = re.findall(r'\S+\s*', reply)
+    chunks = [''.join(words[i:i+4]) for i in range(0, len(words), 4)]
     acc = ""
     for idx, ch in enumerate(chunks):
         acc += ch
         is_last = (idx == len(chunks) - 1)
         payload = {
             "provider": "Jilowa-Own-AI",
-            "model": "own-brain-v3-pro",
+            "model": "own-brain-v4-agentic",
             "delta": ch,
             "output": acc,
             "done": is_last
@@ -234,7 +235,7 @@ def stream_generate_fn(api_key: str, prompt: str):
         if is_last:
             payload["usage"] = usage
         yield json.dumps(payload)
-        time.sleep(0.025)
+        time.sleep(0.008)
 
 with gr.Blocks(title="Jilowa Own AI Engine v3") as demo:
     gr.Markdown("# Jilowa Own AI Engine v3 (Pro Reasoning, Code Gen & Streaming)")
