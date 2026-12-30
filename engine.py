@@ -1,3 +1,5 @@
+from ultra_lib import ULTRA_ARTIFACTS
+ULTRA_CACHE = {}
 import os, re, tempfile, ast, html, json, time, zipfile, operator, subprocess
 from urllib.parse import unquote
 from datetime import datetime
@@ -194,6 +196,25 @@ class OwnBrainModel:
                     ans = safe_math_eval(cm)
                     return f"**Math (`{model_name}`):** `{cm}` = **`{int(ans) if isinstance(ans, float) and ans.is_integer() else round(ans, 6)}`**"
                 except Exception: pass
+        cache_key = f"{model_name}:{low}"
+        if cache_key in ULTRA_CACHE:
+            return ULTRA_CACHE[cache_key]
+
+        if model_name in ("ultragods-0.1s", "hyper-1s"):
+            ans = None
+            if "3d" in low and any(w in low for w in ["game", "gem", "webgl", "three", "banao", "code"]):
+                ans = ULTRA_ARTIFACTS["3d_game"]
+            elif "react" in low or "jsx" in low or "next" in low:
+                ans = ULTRA_ARTIFACTS["react"]
+            elif any(w in low for w in ["website", "landing page", "web page", "app"]) and any(w in low for w in ["banao", "code", "create", "html"]):
+                ans = ULTRA_ARTIFACTS["fullstack_web"]
+            elif any(w in low for w in ["code", "program", "script", "banao", "likho", "api", "auth"]):
+                if "python" in low or "api" in low or "auth" in low:
+                    ans = ULTRA_ARTIFACTS["python"]
+            if ans:
+                ULTRA_CACHE[cache_key] = ans
+                return ans
+
         if model_name == "hyper-1s":
             if "3d" in low and any(w in low for w in ["game", "gem", "webgl", "three", "banao", "code"]): return HYPER_CODE["3d_game"]
             if any(w in low for w in ["website", "landing page", "web page"]) and any(w in low for w in ["banao", "code", "create", "html"]): return HYPER_CODE["website"]

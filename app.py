@@ -38,7 +38,7 @@ if know_col is not None:
         pass
 model._rebuild_matrix(tokenizer)
 
-ALLOWED_MODELS = {"god-20b", "hyper-1s"}
+ALLOWED_MODELS = {"god-20b", "hyper-1s", "ultragods-0.1s"}
 RATE_TRACKER = {}
 
 def check_rate_limit(identifier: str, max_per_min: int = 40) -> bool:
@@ -146,7 +146,7 @@ def teach_ai_fn(api_key: str, question: str, answer: str):
         know_col.insert_one({"q": q_clean, "a": a_clean, "added_at": datetime.utcnow().isoformat()})
     return json.dumps({"status": "learned", "message": "Knowledge added to god-20b & hyper-1s!"})
 
-def _prepare_inference(api_key: str, prompt: str, model_name: str = "hyper-1s"):
+def _prepare_inference(api_key: str, prompt: str, model_name: str = "ultragods-0.1s"):
     t_start = time.time()
     token = strict_sanitize(str(api_key or "").replace("Bearer ", ""), max_len=60)
     if not re.match(r'^sk-own-[a-f0-9]{32,40}$', token):
@@ -154,7 +154,7 @@ def _prepare_inference(api_key: str, prompt: str, model_name: str = "hyper-1s"):
     if not check_rate_limit(token, max_per_min=45):
         return None, None, None, "Rate limit exceeded"
 
-    selected_model = model_name if model_name in ALLOWED_MODELS else "hyper-1s"
+    selected_model = model_name if model_name in ALLOWED_MODELS else "ultragods-0.1s"
     clean_prompt = strict_sanitize(prompt, max_len=800)
     if not clean_prompt:
         return None, None, None, "Empty prompt"
@@ -194,7 +194,7 @@ def _prepare_inference(api_key: str, prompt: str, model_name: str = "hyper-1s"):
     usage = {"prompt_tokens": p_tokens, "completion_tokens": c_tokens, "total_tokens": t_tokens, "latency_ms": latency_ms}
     return reply, usage, selected_model, None
 
-def generate_fn(api_key: str, prompt: str, model_name: str = "hyper-1s"):
+def generate_fn(api_key: str, prompt: str, model_name: str = "ultragods-0.1s"):
     reply, usage, used_model, err = _prepare_inference(api_key, prompt, model_name)
     if err:
         return json.dumps({"error": err})
@@ -205,7 +205,7 @@ def generate_fn(api_key: str, prompt: str, model_name: str = "hyper-1s"):
         "usage": usage
     })
 
-def stream_generate_fn(api_key: str, prompt: str, model_name: str = "hyper-1s"):
+def stream_generate_fn(api_key: str, prompt: str, model_name: str = "ultragods-0.1s"):
     reply, usage, used_model, err = _prepare_inference(api_key, prompt, model_name)
     if err:
         yield json.dumps({"error": err, "done": True})
@@ -213,8 +213,8 @@ def stream_generate_fn(api_key: str, prompt: str, model_name: str = "hyper-1s"):
 
     # Ultra-fast chunking: 8 words per burst with 0.004s delay (<1s for chat, <3s for big code!)
     words = re.findall(r'\S+\s*', reply)
-    step = 8 if used_model == "hyper-1s" else 4
-    delay = 0.004 if used_model == "hyper-1s" else 0.015
+    step = 16 if used_model == "ultragods-0.1s" else (8 if used_model == "hyper-1s" else 4)
+    delay = 0.001 if used_model == "ultragods-0.1s" else (0.004 if used_model == "hyper-1s" else 0.015)
     chunks = [''.join(words[i:i+step]) for i in range(0, len(words), step)] or [reply]
 
     acc = ""
@@ -258,13 +258,13 @@ with gr.Blocks(title="Jilowa Own AI Engine (god-20b & hyper-1s)") as demo:
         t_btn.click(teach_ai_fn, inputs=[tk_in, tq_in, ta_in], outputs=[t_out], api_name="teach_ai")
     with gr.Tab("Generate"):
         k_in, p_in = gr.Textbox(), gr.Textbox()
-        m_in = gr.Textbox(value="hyper-1s")
+        m_in = gr.Textbox(value="ultragods-0.1s")
         g_btn = gr.Button("Generate")
         g_out = gr.Textbox()
         g_btn.click(generate_fn, inputs=[k_in, p_in, m_in], outputs=[g_out], api_name="generate")
     with gr.Tab("Stream Generate"):
         sk_in, sp_in = gr.Textbox(), gr.Textbox()
-        sm_in = gr.Textbox(value="hyper-1s")
+        sm_in = gr.Textbox(value="ultragods-0.1s")
         sg_btn = gr.Button("Stream")
         sg_out = gr.Textbox()
         sg_btn.click(stream_generate_fn, inputs=[sk_in, sp_in, sm_in], outputs=[sg_out], api_name="stream_generate")
