@@ -1,0 +1,12 @@
+name: Keep Jilowa AI Alive
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping AI Server
+        run: curl -s -o /dev/null -w "%{http_code}" "https://sumit-orp-own-ai-engine.hf.space/config"

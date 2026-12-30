@@ -34,7 +34,7 @@ tokenizer.stoi = vocab["stoi"]
 tokenizer.itos = {int(k): v for k, v in vocab["itos"].items()}
 tokenizer.vocab_size = len(tokenizer.stoi)
 
-model = OwnBrainModel.load("own_brain_v1.npz")
+model = OwnBrainModel.load("own_brain_v1.json")
 
 class KeyCreateReq(BaseModel):
     owner_name: str
