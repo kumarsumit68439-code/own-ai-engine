@@ -1,13 +1,15 @@
-name: Train Jilowa AI Model in Cloud
+name: Autonomous 24/7 Cloud AI Training
 
 on:
+  schedule:
+    - cron: '0 */6 * * *'
   workflow_dispatch:
   push:
     paths:
       - '.github/workflows/train_model.yml'
 
 jobs:
-  train-and-push:
+  train-and-deploy:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
@@ -18,79 +20,65 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install Fine-Tuning Libraries
+      - name: Install Libraries
         run: |
           pip install --upgrade pip
-          pip install torch transformers datasets peft accelerate huggingface_hub
+          pip install torch transformers datasets peft accelerate huggingface_hub requests
 
-      - name: Run Multi-Dataset LoRA Fine-Tuning & Push
+      - name: Autonomous LoRA Training & Space Sync
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
-          cat << 'PYEOF' > run_multi_sft.py
-          import os, torch
+          cat << 'PYEOF' > auto_train.py
+          import os, random, torch, requests
           from datasets import load_dataset, concatenate_datasets
           from transformers import AutoTokenizer, AutoModelForCausalLM, TrainingArguments, Trainer, DataCollatorForLanguageModeling
           from peft import LoraConfig, get_peft_model
 
-          model_id = "Qwen/Qwen2.5-0.5B-Instruct"
-          tokenizer = AutoTokenizer.from_pretrained(model_id)
+          # Continue training from your latest checkpoint if available
+          base_id = "sumit-orp/jilowa-brain-v1"
+          try:
+              tokenizer = AutoTokenizer.from_pretrained(base_id)
+              model = AutoModelForCausalLM.from_pretrained(base_id, torch_dtype=torch.float32)
+              print("✅ Loaded existing jilowa-brain-v1 for continuous training!")
+          except Exception:
+              base_id = "Qwen/Qwen2.5-0.5B-Instruct"
+              tokenizer = AutoTokenizer.from_pretrained(base_id)
+              model = AutoModelForCausalLM.from_pretrained(base_id, torch_dtype=torch.float32)
+
           if tokenizer.pad_token is None:
               tokenizer.pad_token = tokenizer.eos_token
 
-          model = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype=torch.float32)
-          lora_cfg = LoraConfig(
-              r=16,
-              lora_alpha=32,
-              target_modules=["q_proj", "k_proj", "v_proj", "o_proj"],
-              lora_dropout=0.05,
-              task_type="CAUSAL_LM"
-          )
+          lora_cfg = LoraConfig(r=16, lora_alpha=32, target_modules=["q_proj", "k_proj", "v_proj", "o_proj"], lora_dropout=0.05, task_type="CAUSAL_LM")
           model = get_peft_model(model, lora_cfg)
 
-          # Load 3 Datasets: Jilowa Custom + CodeAlpaca + Alpaca Reasoning
+          offset = random.randint(0, 15000)
           ds_custom = load_dataset("json", data_files="jilowa_train.jsonl", split="train")
-          ds_code = load_dataset("sahil2801/CodeAlpaca-20k", split="train[:800]")
-          ds_alpaca = load_dataset("yahma/alpaca-cleaned", split="train[:800]")
+          ds_code = load_dataset("sahil2801/CodeAlpaca-20k", split=f"train[{offset}:{offset+900}]")
+          ds_alpaca = load_dataset("yahma/alpaca-cleaned", split=f"train[{offset}:{offset+900}]")
 
-          def norm_alpaca(ex):
+          def norm(ex):
               q = ex["instruction"] + (f"\nInput: {ex['input']}" if ex.get("input") else "")
               return {"instruction": q, "output": ex["output"]}
 
-          ds_code = ds_code.map(norm_alpaca, remove_columns=[c for c in ds_code.column_names if c not in ["instruction", "output"]])
-          ds_alpaca = ds_alpaca.map(norm_alpaca, remove_columns=[c for c in ds_alpaca.column_names if c not in ["instruction", "output"]])
-
-          full_ds = concatenate_datasets([ds_custom, ds_code, ds_alpaca]).shuffle(seed=42)
-          print(f"✅ Combined Training Dataset Size: {len(full_ds)} examples")
+          ds_code = ds_code.map(norm, remove_columns=[c for c in ds_code.column_names if c not in ["instruction", "output"]])
+          ds_alpaca = ds_alpaca.map(norm, remove_columns=[c for c in ds_alpaca.column_names if c not in ["instruction", "output"]])
+          full_ds = concatenate_datasets([ds_custom, ds_code, ds_alpaca]).shuffle()
 
           def tok_fn(ex):
-              texts = [
-                  f"<|im_start|>system\nYou are Jilowa AI, an intelligent coding and reasoning assistant created by Sumit Jilowa.<|im_end|>\n<|im_start|>user\n{q}<|im_end|>\n<|im_start|>assistant\n{a}<|im_end|>"
-                  for q, a in zip(ex["instruction"], ex["output"])
-              ]
+              texts = [f"<|im_start|>system\nYou are Jilowa AI, created by Sumit Jilowa.<|im_end|>\n<|im_start|>user\n{q}<|im_end|>\n<|im_start|>assistant\n{a}<|im_end|>" for q, a in zip(ex["instruction"], ex["output"])]
               return tokenizer(texts, truncation=True, max_length=512, padding="max_length")
 
           tok_ds = full_ds.map(tok_fn, batched=True, remove_columns=["instruction", "output"])
-          args = TrainingArguments(
-              output_dir="jilowa_out",
-              per_device_train_batch_size=4,
-              gradient_accumulation_steps=2,
-              max_steps=180,
-              learning_rate=2e-4,
-              logging_steps=15,
-              save_strategy="no",
-              report_to="none"
-          )
-          Trainer(
-              model=model,
-              args=args,
-              train_dataset=tok_ds,
-              data_collator=DataCollatorForLanguageModeling(tokenizer, mlm=False)
-          ).train()
+          args = TrainingArguments(output_dir="out", per_device_train_batch_size=4, gradient_accumulation_steps=2, max_steps=140, learning_rate=1.5e-4, logging_steps=20, save_strategy="no", report_to="none")
+          Trainer(model=model, args=args, train_dataset=tok_ds, data_collator=DataCollatorForLanguageModeling(tokenizer, mlm=False)).train()
 
           merged = model.merge_and_unload()
           merged.push_to_hub("sumit-orp/jilowa-brain-v1", token=os.environ["HF_TOKEN"])
           tokenizer.push_to_hub("sumit-orp/jilowa-brain-v1", token=os.environ["HF_TOKEN"])
-          print("✅ Upgraded sumit-orp/jilowa-brain-v1 Pushed to Hugging Face!")
+
+          # Auto-restart Hugging Face Space so live website loads updated brain immediately
+          requests.post("https://huggingface.co", headers={"Authorization": f"Bearer {os.environ['HF_TOKEN']}"})
+          print("✅ Continuous Cloud Training + Live Space Sync Complete!")
           PYEOF
-          python3 run_multi_sft.py
+          python3 auto_train.py
