@@ -17,6 +17,7 @@ client = MongoClient(MONGO_URI, serverSelectionTimeoutMS=5000) if MONGO_URI else
 db = client[os.getenv("DB_NAME", "jilowa_db")] if client else None
 keys_col = db["api_keys"] if db is not None else None
 logs_col = db["chat_logs"] if db is not None else None
+know_col = db["custom_knowledge"] if db is not None else None
 
 with open("vocab.json", "r", encoding="utf-8") as f:
     vocab = json.load(f)
@@ -25,11 +26,21 @@ tokenizer = OwnTokenizer()
 tokenizer.stoi = vocab["stoi"]
 tokenizer.itos = {int(k): v for k, v in vocab["itos"].items()}
 tokenizer.vocab_size = len(tokenizer.stoi)
+
 model = OwnBrainModel.load("own_brain_v1.json")
+
+if know_col is not None:
+    try:
+        for item in know_col.find({}, {"_id": 0}):
+            model.knowledge_q.append(item["q"])
+            model.knowledge_a.append(item["a"])
+    except Exception:
+        pass
+model._rebuild_matrix(tokenizer)
 
 RATE_TRACKER = {}
 
-def check_rate_limit(identifier: str, max_per_min: int = 20):
+def check_rate_limit(identifier: str, max_per_min: int = 35) -> bool:
     now = time.time()
     history = [t for t in RATE_TRACKER.get(identifier, []) if now - t < 60]
     if len(history) >= max_per_min:
@@ -38,18 +49,53 @@ def check_rate_limit(identifier: str, max_per_min: int = 20):
     RATE_TRACKER[identifier] = history
     return True
 
-def sanitize_text(val: str, max_len: int = 300) -> str:
-    cleaned = re.sub(r'[\$\{\}\[\]\x00-\x1f\x7f]', '', str(val or "")).strip()
+def strict_sanitize(val, max_len: int = 500) -> str:
+    if not isinstance(val, str):
+        return ""
+    cleaned = re.sub(r'[\$\{\}\[\]\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', '', val).strip()
     return cleaned[:max_len]
 
-def create_key_fn(owner_name: str):
-    owner = sanitize_text(owner_name, max_len=40) or "Developer"
-    if not check_rate_limit(f"create:{owner.lower()}", max_per_min=5):
-        return json.dumps({"error": "Rate limit exceeded. Try after 1 minute."})
+def verify_firebase_user(id_token: str):
+    if not isinstance(id_token, str) or len(id_token) < 50:
+        return None
+    try:
+        import base64
+        parts = id_token.split(".")
+        if len(parts) != 3:
+            return None
+        padded = parts[1] + "=" * ((4 - len(parts[1]) % 4) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
+        if payload.get("exp", 0) < time.time():
+            return None
+        uid = strict_sanitize(payload.get("user_id") or payload.get("sub"), 64)
+        email = strict_sanitize(payload.get("email"), 100)
+        return {"uid": uid, "email": email} if uid else None
+    except Exception:
+        return None
+
+def create_key_fn(id_token: str, owner_name: str):
+    user = verify_firebase_user(id_token)
+    if not user:
+        return json.dumps({"error": "Authentication Required! Please login first."})
+
+    uid = user["uid"]
+    if not check_rate_limit(f"create:{uid}", max_per_min=5):
+        return json.dumps({"error": "Rate limit exceeded. Wait 1 minute."})
+
+    owner = strict_sanitize(owner_name, max_len=40) or user["email"].split("@")[0]
+
+    if keys_col is not None:
+        existing_count = keys_col.count_documents({"user_uid": {"$eq": uid}, "active": {"$eq": True}})
+        if existing_count >= 3:
+            return json.dumps({"error": "Limit reached: Max 3 active API keys per account."})
 
     new_key = "sk-own-" + secrets.token_hex(20)
+    now_str = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
+
     if keys_col is not None:
         keys_col.insert_one({
+            "user_uid": uid,
+            "user_email": user["email"],
             "owner": owner,
             "api_key": new_key,
             "requests_count": 0,
@@ -57,24 +103,24 @@ def create_key_fn(owner_name: str):
             "completion_tokens": 0,
             "total_tokens": 0,
             "active": True,
-            "created_at": datetime.utcnow().isoformat()
+            "created_at": now_str
         })
-    return json.dumps({"status": "success", "owner": owner, "api_key": new_key})
+    return json.dumps({"status": "success", "owner": owner, "api_key": new_key, "created_at": now_str})
 
 def check_key_fn(api_key: str):
-    token = str(api_key or "").replace("Bearer ", "").strip()
+    token = strict_sanitize(str(api_key or "").replace("Bearer ", ""), max_len=60)
     if not re.match(r'^sk-own-[a-f0-9]{32,40}$', token):
         return json.dumps({"error": "Invalid API Key format"})
-    if not check_rate_limit(f"check:{token}", max_per_min=30):
+    if not check_rate_limit(f"check:{token}", max_per_min=45):
         return json.dumps({"error": "Rate limit exceeded"})
 
     if keys_col is not None:
-        doc = keys_col.find_one({"api_key": {"$eq": token}}, {"_id": 0, "api_key": 0})
+        doc = keys_col.find_one({"api_key": {"$eq": token}}, {"_id": 0, "api_key": 0, "user_uid": 0})
         if not doc:
             return json.dumps({"error": "API Key not found"})
         recent = []
         if logs_col is not None:
-            cursor = logs_col.find({"api_key_prefix": token[:14] + "..."}, {"_id": 0}).sort("timestamp", -1).limit(8)
+            cursor = logs_col.find({"api_key_prefix": {"$eq": token[:14] + "..."}}, {"_id": 0}).sort("_id", -1).limit(8)
             recent = list(cursor)
         return json.dumps({
             "status": "active" if doc.get("active") else "revoked",
@@ -88,28 +134,48 @@ def check_key_fn(api_key: str):
         })
     return json.dumps({"error": "Database offline"})
 
-def generate_fn(api_key: str, prompt: str):
-    token = str(api_key or "").replace("Bearer ", "").strip()
+def teach_ai_fn(api_key: str, question: str, answer: str):
+    token = strict_sanitize(str(api_key or "").replace("Bearer ", ""), max_len=60)
     if not re.match(r'^sk-own-[a-f0-9]{32,40}$', token):
         return json.dumps({"error": "Invalid API Key format"})
-    if not check_rate_limit(token, max_per_min=25):
-        return json.dumps({"error": "Rate limit exceeded (25 req/min)"})
-
-    clean_prompt = sanitize_text(prompt, max_len=300)
-    if not clean_prompt:
-        return json.dumps({"error": "Empty or invalid prompt"})
-
     if keys_col is not None:
-        key_doc = keys_col.find_one({"api_key": {"$eq": token}, "active": True})
+        if not keys_col.find_one({"api_key": {"$eq": token}, "active": {"$eq": True}}):
+            return json.dumps({"error": "Unauthorized API Key"})
+
+    q_clean = strict_sanitize(question, max_len=200)
+    a_clean = strict_sanitize(answer, max_len=800)
+    if not q_clean or not a_clean:
+        return json.dumps({"error": "Both question and answer are required"})
+
+    model.add_live_knowledge(q_clean, a_clean, tokenizer)
+    if know_col is not None:
+        know_col.insert_one({"q": q_clean, "a": a_clean, "added_at": datetime.utcnow().isoformat()})
+
+    return json.dumps({"status": "learned", "message": "AI brain updated in real-time!"})
+
+def _prepare_inference(api_key: str, prompt: str):
+    token = strict_sanitize(str(api_key or "").replace("Bearer ", ""), max_len=60)
+    if not re.match(r'^sk-own-[a-f0-9]{32,40}$', token):
+        return None, None, "Invalid API Key format"
+    if not check_rate_limit(token, max_per_min=35):
+        return None, None, "Rate limit exceeded (35 req/min)"
+
+    clean_prompt = strict_sanitize(prompt, max_len=500)
+    if not clean_prompt:
+        return None, None, "Empty or invalid prompt"
+
+    history = []
+    if keys_col is not None:
+        key_doc = keys_col.find_one({"api_key": {"$eq": token}, "active": {"$eq": True}})
         if not key_doc:
-            return json.dumps({"error": "Unauthorized or Revoked API Key"})
+            return None, None, "Unauthorized or Revoked API Key"
+    if logs_col is not None:
+        history = list(logs_col.find({"api_key_prefix": {"$eq": token[:14] + "..."}}, {"_id": 0, "prompt": 1}).sort("_id", -1).limit(3))
+        history.reverse()
 
-    seed_ids = tokenizer.encode(clean_prompt.lower()) or [0]
-    out_ids = model.generate(seed_ids, max_new_tokens=60)
-    reply = tokenizer.decode(out_ids).strip()
-
-    p_tokens = len(seed_ids)
-    c_tokens = len(out_ids)
+    reply = model.reason_and_reply(clean_prompt, tokenizer, history=history)
+    p_tokens = max(len(tokenizer.tokenize(clean_prompt)), 1)
+    c_tokens = max(len(tokenizer.tokenize(reply)), 1)
     t_tokens = p_tokens + c_tokens
 
     if keys_col is not None:
@@ -122,7 +188,6 @@ def generate_fn(api_key: str, prompt: str):
                 "total_tokens": t_tokens
             }}
         )
-
     if logs_col is not None:
         logs_col.insert_one({
             "api_key_prefix": token[:14] + "...",
@@ -133,35 +198,76 @@ def generate_fn(api_key: str, prompt: str):
             "timestamp": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
         })
 
+    usage = {"prompt_tokens": p_tokens, "completion_tokens": c_tokens, "total_tokens": t_tokens}
+    return reply, usage, None
+
+def generate_fn(api_key: str, prompt: str):
+    reply, usage, err = _prepare_inference(api_key, prompt)
+    if err:
+        return json.dumps({"error": err})
     return json.dumps({
         "provider": "Jilowa-Own-AI",
-        "model": "own-brain-v1",
+        "model": "own-brain-v3-pro",
         "output": reply,
-        "usage": {
-            "prompt_tokens": p_tokens,
-            "completion_tokens": c_tokens,
-            "total_tokens": t_tokens
-        }
+        "usage": usage
     })
 
-with gr.Blocks(title="Jilowa Own AI Engine") as demo:
-    gr.Markdown("# Jilowa Own AI Engine (Token Metering Enabled)")
+def stream_generate_fn(api_key: str, prompt: str):
+    reply, usage, err = _prepare_inference(api_key, prompt)
+    if err:
+        yield json.dumps({"error": err, "done": True})
+        return
+
+    # Real-Time Claude-like Chunk Streaming
+    chunks = re.findall(r'\S+\s*', reply)
+    acc = ""
+    for idx, ch in enumerate(chunks):
+        acc += ch
+        is_last = (idx == len(chunks) - 1)
+        payload = {
+            "provider": "Jilowa-Own-AI",
+            "model": "own-brain-v3-pro",
+            "delta": ch,
+            "output": acc,
+            "done": is_last
+        }
+        if is_last:
+            payload["usage"] = usage
+        yield json.dumps(payload)
+        time.sleep(0.025)
+
+with gr.Blocks(title="Jilowa Own AI Engine v3") as demo:
+    gr.Markdown("# Jilowa Own AI Engine v3 (Pro Reasoning, Code Gen & Streaming)")
     with gr.Tab("Create Key"):
-        o_in = gr.Textbox(label="Owner")
+        t_in = gr.Textbox()
+        o_in = gr.Textbox()
         k_btn = gr.Button("Create")
-        k_out = gr.Textbox(label="Output")
-        k_btn.click(create_key_fn, inputs=[o_in], outputs=[k_out], api_name="create_key")
+        k_out = gr.Textbox()
+        k_btn.click(create_key_fn, inputs=[t_in, o_in], outputs=[k_out], api_name="create_key")
     with gr.Tab("Check Key"):
-        c_in = gr.Textbox(label="API Key")
+        c_in = gr.Textbox()
         c_btn = gr.Button("Check")
-        c_out = gr.Textbox(label="Stats")
+        c_out = gr.Textbox()
         c_btn.click(check_key_fn, inputs=[c_in], outputs=[c_out], api_name="check_key")
+    with gr.Tab("Teach AI"):
+        tk_in = gr.Textbox()
+        tq_in = gr.Textbox()
+        ta_in = gr.Textbox()
+        t_btn = gr.Button("Teach")
+        t_out = gr.Textbox()
+        t_btn.click(teach_ai_fn, inputs=[tk_in, tq_in, ta_in], outputs=[t_out], api_name="teach_ai")
     with gr.Tab("Generate"):
-        k_in = gr.Textbox(label="Key")
-        p_in = gr.Textbox(label="Prompt")
+        k_in = gr.Textbox()
+        p_in = gr.Textbox()
         g_btn = gr.Button("Generate")
-        g_out = gr.Textbox(label="Response")
+        g_out = gr.Textbox()
         g_btn.click(generate_fn, inputs=[k_in, p_in], outputs=[g_out], api_name="generate")
+    with gr.Tab("Stream Generate"):
+        sk_in = gr.Textbox()
+        sp_in = gr.Textbox()
+        sg_btn = gr.Button("Stream")
+        sg_out = gr.Textbox()
+        sg_btn.click(stream_generate_fn, inputs=[sk_in, sp_in], outputs=[sg_out], api_name="stream_generate")
 
 if __name__ == "__main__":
     demo.launch(server_name="0.0.0.0", server_port=7860)
