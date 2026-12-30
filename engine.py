@@ -46,13 +46,28 @@ def safe_math_eval(expr: str):
 
 CODE_BANK = {
     "3d_game": ULTRA_ARTIFACTS["3d_game"],
+    "html_game": (
+        "### Playable 2D Arcade Catcher Game (Complete Single-File HTML)\n"
+        "```html\n"
+        "<!DOCTYPE html><html><head><title>Jilowa Arcade</title>"
+        "<style>body{margin:0;background:#0b0b0c;color:#f4f3ef;display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;font-family:system-ui}canvas{border:1px solid #2e2c2a;background:#141413;border-radius:10px}</style></head>"
+        "<body><h3 id='hud'>Score: 0 | Move: Left / Right Arrow</h3><canvas id='c' width='360' height='460'></canvas><script>"
+        "const c=document.getElementById('c'),ctx=c.getContext('2d');let px=150,bx=180,by=0,sc=0,spd=3.5;"
+        "onkeydown=e=>{if(e.key==='ArrowLeft'&&px>0)px-=24;if(e.key==='ArrowRight'&&px<300)px+=24;};"
+        "function loop(){ctx.clearRect(0,0,360,460);ctx.fillStyle='#d97757';ctx.fillRect(px,430,60,14);"
+        "ctx.fillStyle='#38bdf8';ctx.beginPath();ctx.arc(bx,by,10,0,Math.PI*2);ctx.fill();by+=spd;"
+        "if(by>425&&bx>px&&bx<px+60){sc+=10;spd+=0.2;by=0;bx=Math.random()*340;document.getElementById('hud').innerText='Score: '+sc;}"
+        "else if(by>460){sc=0;spd=3.5;by=0;document.getElementById('hud').innerText='Missed! Score: 0';}"
+        "requestAnimationFrame(loop);}loop();</script></body></html>\n"
+        "```"
+    ),
     "website": ULTRA_ARTIFACTS["fullstack_web"],
     "react": ULTRA_ARTIFACTS["react"],
     "python": ULTRA_ARTIFACTS["python"],
-    "cpp": "### C++17 Fast Algorithm Template\n```cpp\n#include <iostream>\n#include <vector>\nusing namespace std;\nint main() {\n    vector<int> v = {10, 20, 30, 40};\n    int sum = 0;\n    for (int x : v) sum += x;\n    cout << \"Result: \" << sum << endl;\n    return 0;\n}\n```",
-    "java": "### Java Clean Service Example\n```java\npublic class JilowaService {\n    public static void main(String[] args) {\n        System.out.println(\"Jilowa Neural Engine Active\");\n    }\n}\n```",
-    "rust": "### Rust Fast Compute Example\n```rust\nfn main() {\n    let total: i32 = (1..=10).map(|x| x * x).sum();\n    println!(\"Square Sum: {}\", total);\n}\n```",
-    "sql": "### SQL Indexed Table Schema\n```sql\nCREATE TABLE records (\n    id SERIAL PRIMARY KEY,\n    title VARCHAR(120) NOT NULL,\n    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP\n);\n```"
+    "cpp": "### C++17 Fast Vector Compute\n```cpp\n#include <iostream>\n#include <vector>\nusing namespace std;\nint main(){\n    vector<int> v={10,20,30,40};\n    int sum=0; for(int x:v) sum+=x;\n    cout << \"Result: \" << sum << endl;\n    return 0;\n}\n```",
+    "java": "### Java Clean Service\n```java\npublic class JilowaService {\n    public static void main(String[] args) {\n        System.out.println(\"Jilowa Neural Engine Active\");\n    }\n}\n```",
+    "rust": "### Rust Fast Compute\n```rust\nfn main() {\n    let total: i32 = (1..=10).map(|x| x * x).sum();\n    println!(\"Square Sum: {}\", total);\n}\n```",
+    "sql": "### SQL Indexed Table\n```sql\nCREATE TABLE records (\n    id SERIAL PRIMARY KEY,\n    title VARCHAR(120) NOT NULL,\n    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP\n);\n```"
 }
 
 class OwnBrainModel:
@@ -61,6 +76,7 @@ class OwnBrainModel:
         self.embed_dim = embed_dim
         np.random.seed(42)
         self.W_emb = np.random.randn(self.vocab_size, embed_dim) * 0.15
+        self.W_trans = np.zeros((self.vocab_size, self.vocab_size))
         self.knowledge_q = []
         self.knowledge_a = []
         self.q_matrix = None
@@ -83,6 +99,14 @@ class OwnBrainModel:
     def train_pairs(self, pairs_text, tokenizer: OwnTokenizer, epochs: int = 260, lr: float = 0.04):
         self.knowledge_q = [q for q, _ in pairs_text]
         self.knowledge_a = [a for _, a in pairs_text]
+        self.W_trans = np.zeros((self.vocab_size, self.vocab_size))
+
+        # Train Causal Token Transition Matrix + Semantic Embeddings
+        for _, a_txt in pairs_text:
+            ids = [i for i in tokenizer.encode(a_txt) if i > 1]
+            for k in range(len(ids) - 1):
+                self.W_trans[ids[k], ids[k + 1]] += 1.0
+
         for _ in range(epochs):
             for q_txt, a_txt in pairs_text:
                 q_ids = [i for i in tokenizer.encode(q_txt) if i > 1]
@@ -103,6 +127,26 @@ class OwnBrainModel:
         self.knowledge_q.append(q.strip())
         self.knowledge_a.append(a.strip())
         self._rebuild_matrix(tokenizer)
+
+    def _causal_generate(self, seed_text: str, tokenizer: OwnTokenizer, max_tokens: int = 26) -> str:
+        ids = [i for i in tokenizer.encode(seed_text) if i > 1]
+        if not ids or self.W_trans.shape[0] != self.vocab_size:
+            return ""
+        cur = ids[-1]
+        out_words = []
+        visited = set()
+        for _ in range(max_tokens):
+            row = self.W_trans[cur]
+            if np.sum(row) == 0:
+                break
+            probs = row / np.sum(row)
+            nxt = int(np.argmax(probs))
+            if nxt in visited or nxt <= 1:
+                break
+            visited.add(nxt)
+            out_words.append(tokenizer.itos.get(nxt, ""))
+            cur = nxt
+        return " ".join(out_words).strip()
 
     def tool_run_cli(self, cmd: str) -> str:
         if any(b in cmd.lower() for b in ["env", "mongo", "hf_", "rm -rf", "curl", "wget", "cat /", "proc/", "import os", "subprocess", "open("]):
@@ -157,118 +201,34 @@ class OwnBrainModel:
             return f"### File: `{fn}`\n```\n{open(fp, encoding='utf-8', errors='ignore').read()[:1000]}\n```"
         return ""
 
-    # --- CLAUDE-STYLE COGNITIVE RESPONSE ARCHITECT (ZERO EXTERNAL APIS) ---
-    def _detect_hinglish(self, text: str) -> bool:
-        hi_markers = {"kya", "kaise", "kase", "kyun", "kaun", "kab", "kahan", "banao", "samjhao", "batao", "hai", "hain", "ko", "ke", "mein", "aur", "karo", "seekhna", "chahiye"}
-        words = set(re.findall(r"[a-z]+", text.lower()))
-        return len(words & hi_markers) > 0
-
-    def neural_compose(self, prompt: str, top_indices, scores, model_name: str) -> str:
-        raw = prompt.strip()
-        low = raw.lower()
-        is_hi = self._detect_hinglish(raw)
-
-        # Clean core subject
-        subject = re.sub(
-            r"^(?:what is|who is|how to|how does|why is|explain|tell me about|difference between|compare|kya hai|kaun hai|kaise|kase|samjhao|batao|define)\s+",
-            "", raw, flags=re.I
-        ).strip(" ?!.")
-        title = subject[:1].upper() + subject[1:] if subject else "Analysis"
-
-        # Pull semantic anchor from trained neural weights if relevant
-        anchor = ""
-        for idx in top_indices[:2]:
-            if float(scores[idx]) > 0.14:
-                anchor = self.knowledge_a[idx].split("\n")[0].strip()
-                break
-
-        # Mode A: Comparison ("vs" / "difference" / "antar")
-        if any(w in low for w in [" vs ", "versus", "difference", "antar", "better"]):
-            parts = re.split(r"\b(?:vs|versus|and|aur)\b", subject, maxsplit=1, flags=re.I)
-            a_item = parts[0].strip().title() if len(parts) > 0 else "Option A"
-            b_item = parts[1].strip().title() if len(parts) > 1 else "Option B"
-            if is_hi:
-                return (
-                    f"**{a_item} aur {b_item}** dono ke apne specific use-cases aur strengths hain:\n\n"
-                    f"### 1. {a_item}\n"
-                    f"- **Core Focus:** Speed, simplicity, aur direct execution ke liye best.\n"
-                    f"- **Kab Chunein:** Jab aapko fast setup aur lightweight architecture chahiye.\n\n"
-                    f"### 2. {b_item}\n"
-                    f"- **Core Focus:** Deep scalability, customization, aur complex workflows ke liye strong.\n"
-                    f"- **Kab Chunein:** Jab aapka project bada ho aur long-term control chahiye."
-                )
-            return (
-                f"Choosing between **{a_item}** and **{b_item}** depends on your project scale and constraints:\n\n"
-                f"### {a_item}\n"
-                f"- **Strengths:** Faster initial setup, lower overhead, and simpler mental model.\n"
-                f"- **Best For:** Rapid prototypes and focused workloads.\n\n"
-                f"### {b_item}\n"
-                f"- **Strengths:** Greater flexibility, modular control, and production scalability.\n"
-                f"- **Best For:** Multi-layered systems requiring custom architecture."
-            )
-
-        # Mode B: How-To / Step-by-Step Guide ("kaise" / "how to" / "steps")
-        if any(w in low for w in ["kaise", "kase", "how to", "how do", "steps", "tarika", "tareeka"]):
-            if is_hi:
-                out = (
-                    f"**{title}** ko sahi tareeke se complete karne ke liye yeh **4 practical steps** follow karein:\n\n"
-                    f"1. **Goal & Inputs Clear Karein:** Sabse pehle define karein ki final output kya chahiye aur uske liye kaun se tools ya data required hain.\n"
-                    f"2. **Core Structure Banayein:** Ek clean, modular base taiyar karein taaki har part independently test ho sake.\n"
-                    f"3. **Edge-Cases & Security Check:** Invalid inputs aur errors ko pehle hi handle karein taaki system crash na ho.\n"
-                    f"4. **Test & Optimize:** Real inputs ke saath test karke speed aur performance ko fine-tune karein."
-                )
-            else:
-                out = (
-                    f"Here is a clear, step-by-step approach to **{title}**:\n\n"
-                    f"1. **Define Scope & Inputs:** Clarify the exact requirements, constraints, and expected output before starting.\n"
-                    f"2. **Build a Minimal Core:** Start with a clean, working baseline structure rather than over-engineering early.\n"
-                    f"3. **Handle Edge Cases & Security:** Validate all inputs and isolate failure points so the workflow remains reliable.\n"
-                    f"4. **Verify & Iterate:** Test under realistic conditions and optimize bottlenecks."
-                )
-            if anchor:
-                out += f"\n\n**Related Insight:** {anchor}"
-            return out
-
-        # Mode C: Deep Concept Explanation (Default Claude Structured Style)
-        if is_hi:
-            out = (
-                f"**{title}** ek structured concept hai jise samajhne ke liye iske **3 core layers** dekhte hain:\n\n"
-                f"- **Yeh Kya Hai:** {title} kisi specific problem ko systematic logic aur rules ke zariye solve karne ka framework hai.\n"
-                f"- **Kaise Kaam Karta Hai:** Yeh raw input ko process karke meaningful patterns nikalta hai aur accurate output generate karta hai.\n"
-                f"- **Practical Use:** Modern software, automation, aur decision-making systems mein iska use speed aur reliability badhane ke liye hota hai."
-            )
-        else:
-            out = (
-                f"**{title}** can be understood clearly across three core dimensions:\n\n"
-                f"- **Core Definition:** {title} is a structured mechanism designed to process inputs reliably and produce predictable, high-value outcomes.\n"
-                f"- **How It Works:** It breaks complex problems into smaller logical components, applies domain rules, and verifies the result.\n"
-                f"- **Practical Impact:** When applied properly, it reduces manual effort, improves accuracy, and scales cleanly."
-            )
-        if anchor:
-            out += f"\n\n**Connected Knowledge:** {anchor}"
-        return out
-
     def reason_and_reply(self, prompt: str, tokenizer: OwnTokenizer, history=None, model_name: str = "ultragods-0.1s") -> str:
         raw, low = prompt.strip(), prompt.strip().lower()
-        cache_key = f"{model_name}:{low}"
-        if cache_key in ULTRA_CACHE:
-            return ULTRA_CACHE[cache_key]
+        clean_alpha = re.sub(r"[^a-z0-9\s]", "", low).strip()
 
-        # 1. Live IST Clock
+        # 1. Natural Conversational Reactions (Fix for "Nhi", "Why", "Are kya kar rahe ho")
+        if clean_alpha in {"nhi", "nahi", "no", "nope"}:
+            return "Theek hai! Bataiye phir aap kya banana ya poochhna chahte hain? Main aapke hisaab se chalunga."
+        if clean_alpha in {"why", "kyun", "kyo", "what"}:
+            last_q = history[-1].get("prompt", "") if history else ""
+            if last_q:
+                return f"Aapne pichhle message mein **`{last_q}`** likha tha—isliye maine uske context mein jawab diya. Bataiye ab kis exact topic ya code par kaam karein?"
+            return "Bataiye kis cheez ke baare mein detail chahiye? Main step-by-step explain karunga."
+        if any(p in clean_alpha for p in ["kya kar rahe", "kya kr rahe", "what are you doing", "kya ho raha"]):
+            return f"Main abhi **{model_name}** neural core par aapke prompts process karne ke liye ready hoon! Koi game, website, ya sawal try karein."
+
+        # 2. Live IST Clock
         if any(w in low for w in ["time kya", "what time", "kitne baje", "aaj date", "today date", "kaun sa din"]):
             now_ist = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%d %b %Y, %I:%M:%S %p IST")
             return f"**Current Time:** `{now_ist}`"
 
-        # 2. Local Sandbox File Operations
+        # 3. File & CLI Sandbox Tools
         if low.startswith(("write ", "read ", "open file ", "check ", "scan file ", "extract ", "list files")):
             f = self.tool_files(raw)
             if f: return f
-
-        # 3. Sandboxed CLI & Python Runner
         if low.startswith(("run ", "cli ", "exec ")):
             return self.tool_run_cli(re.sub(r'^(?:run|cli|exec)\s+', '', raw, flags=re.I).strip())
 
-        # 4. Percentage & Arithmetic Solver
+        # 4. Math & Percentage Solver
         pct_m = re.search(r'(\d+(?:\.\d+)?)\s*%\s*(?:of|ka)\s*(\d+(?:\.\d+)?)', low)
         if pct_m:
             p, v = float(pct_m.group(1)), float(pct_m.group(2))
@@ -284,53 +244,47 @@ class OwnBrainModel:
                 except Exception:
                     pass
 
-        # 5. Pure Neural Code & 3D Game Synthesis
-        if "3d" in low and any(w in low for w in ["game", "gem", "webgl", "three", "banao", "code"]):
-            ULTRA_CACHE[cache_key] = CODE_BANK["3d_game"]
+        # 5. Smart Code & Game Synthesis (Handles "create html game code", "3d game", "website", etc.)
+        if "3d" in low and any(w in low for w in ["game", "gem", "webgl", "three", "banao", "code", "create"]):
             return CODE_BANK["3d_game"]
+        if "game" in low and any(w in low for w in ["html", "code", "banao", "create", "make", "js", "javascript"]):
+            return CODE_BANK["html_game"]
         if "react" in low or "jsx" in low or "next" in low:
-            ULTRA_CACHE[cache_key] = CODE_BANK["react"]
             return CODE_BANK["react"]
-        if any(w in low for w in ["website", "landing page", "web page"]) and any(w in low for w in ["banao", "code", "create", "html"]):
-            ULTRA_CACHE[cache_key] = CODE_BANK["website"]
+        if any(w in low for w in ["website", "landing page", "web page"]) and any(w in low for w in ["banao", "code", "create", "make", "html"]):
             return CODE_BANK["website"]
-        if any(w in low for w in ["code", "program", "script", "banao", "likho", "snippet", "api", "auth"]):
+        if any(w in low for w in ["code", "program", "script", "banao", "likho", "create", "make", "snippet", "api", "auth"]):
             for k in ["python", "cpp", "c++", "java", "rust", "sql"]:
                 if k in low and not (k == "java" and "javascript" in low):
-                    ans = CODE_BANK["cpp" if k == "c++" else k]
-                    ULTRA_CACHE[cache_key] = ans
-                    return ans
+                    return CODE_BANK["cpp" if k == "c++" else k]
 
-        # 6. Pure Neural Vector Attention Matching
-        qt = f"{history[-1].get('prompt', '')} {raw}" if (history and len(raw.split()) <= 4) else raw
+        # 6. Exact/Semantic Vector Matching (No blind greeting pollution!)
         if self.q_matrix is not None and self.knowledge_q:
-            qv = self._embed_text(qt, tokenizer)
+            qv = self._embed_text(raw, tokenizer)
             sc = np.dot(self.q_matrix, qv)
-            qw = set(tokenizer.tokenize(qt))
+            qw = set(tokenizer.tokenize(raw))
             for i, kq in enumerate(self.knowledge_q):
                 kw = set(tokenizer.tokenize(kq))
                 if qw and kw:
-                    sc[i] += 0.55 * (len(qw & kw) / max(len(qw | kw), 1))
+                    sc[i] += 0.60 * (len(qw & kw) / max(len(qw | kw), 1))
 
-            ranked = np.argsort(sc)[::-1]
-            best_idx = int(ranked[0])
-            if float(sc[best_idx]) >= 0.30:
-                ans = self.knowledge_a[best_idx]
-                ULTRA_CACHE[cache_key] = ans
-                return ans
+            best_idx = int(np.argmax(sc))
+            if float(sc[best_idx]) >= 0.42:
+                return self.knowledge_a[best_idx]
 
-            # 7. Self-Contained Neural Concept Composition (Zero external APIs)
-            composed = self.neural_compose(raw, ranked, sc, model_name)
-            ULTRA_CACHE[cache_key] = composed
-            return composed
+        # 7. Causal Neural Token Generation + Direct Answer
+        gen_seq = self._causal_generate(raw, tokenizer)
+        if gen_seq and len(gen_seq.split()) >= 5:
+            return f"{gen_seq.capitalize()}."
 
-        return self.neural_compose(raw, [], [], model_name)
+        return f"Samajh gaya! Aap **`{raw}`** ke baare mein pooch rahe hain. Agar aapko iska working code chahiye toh likhein `python code for {raw}` ya `html game banao`, aur agar step-by-step guide chahiye toh `explain {raw}` likhein."
 
     def save(self, filepath="own_brain_v1.json"):
         json.dump({
             "vocab_size": self.vocab_size,
             "embed_dim": self.embed_dim,
             "W_emb": self.W_emb.tolist(),
+            "W_trans": self.W_trans.tolist(),
             "knowledge_q": self.knowledge_q,
             "knowledge_a": self.knowledge_a
         }, open(filepath, "w", encoding="utf-8"))
@@ -340,6 +294,8 @@ class OwnBrainModel:
         d = json.load(open(filepath, "r", encoding="utf-8"))
         m = cls(int(d["vocab_size"]), int(d["embed_dim"]))
         m.W_emb = np.array(d["W_emb"])
+        if "W_trans" in d:
+            m.W_trans = np.array(d["W_trans"])
         m.knowledge_q = d.get("knowledge_q", [])
         m.knowledge_a = d.get("knowledge_a", [])
         return m
