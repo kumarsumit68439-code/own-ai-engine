@@ -231,7 +231,10 @@ class OwnBrainModel:
                 if qw and kw: sc[i] += 0.5 * (len(qw & kw) / max(len(qw | kw), 1))
             bi = int(np.argmax(sc))
             if float(sc[bi]) >= 0.34: return self.knowledge_a[bi]
-        return self.tool_web_search(raw) if len(raw.split()) >= 2 else f"Main **Jilowa {model_name}** hoon! Try `3d game banao`, `search <topic>`, `scan <url>`, ya `run print(2+2)`."
+        is_question = any(w in low for w in ["what", "who", "where", "when", "why", "how", "kya", "kaun", "kab", "kahan", "kyun", "news", "price", "weather", "latest", "explain", "meaning"])
+        if len(raw.split()) >= 2 and is_question:
+            return self.tool_web_search(raw)
+        return f"Main **Jilowa {model_name}** hoon! Try `3d game banao`, `search <topic>`, `scan <url>`, ya `run print(2+2)`."
 
     def save(self, filepath="own_brain_v1.json"):
         json.dump({"vocab_size": self.vocab_size, "embed_dim": self.embed_dim, "W_emb": self.W_emb.tolist(), "knowledge_q": self.knowledge_q, "knowledge_a": self.knowledge_a}, open(filepath, "w", encoding="utf-8"))
