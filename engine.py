@@ -4,7 +4,7 @@ SANDBOX_DIR = os.path.join(tempfile.gettempdir(), "jilowa_sandbox")
 os.makedirs(SANDBOX_DIR, exist_ok=True)
 
 QA_SYSTEM_PROMPT = (
-    "You are Jilowa AI, a precise, helpful assistant created by Sumit Jilowa. "
+    "You are Jilowa AI (active model: {model_name}), created by Sumit Jilowa. "
     "RULES: 1) Answer ONLY what the user asked without going off-topic. "
     "2) Reply in the exact language of the user (Hindi, Hinglish, or English). "
     "3) DO NOT write any code or HTML unless the user explicitly asks for code. "
@@ -12,7 +12,7 @@ QA_SYSTEM_PROMPT = (
 )
 
 CODE_SYSTEM_PROMPT = (
-    "You are Jilowa AI Code Architect, created by Sumit Jilowa. "
+    "You are Jilowa AI Code Architect (active model: {model_name}), created by Sumit Jilowa. "
     "Provide clean, complete, runnable code matching the user request inside ```html or ```python blocks. "
     "Never mention external AI companies."
 )
@@ -25,11 +25,7 @@ CODE_KEYWORDS = {
 
 BRAIN_REGISTRY = {
     "ultragods-0.1s": ("Qwen/Qwen2.5-7B-Instruct-GGUF", "qwen2.5-7b-instruct-q4_k_m.gguf"),
-    "coder-pro-32s":  ("Qwen/Qwen2.5-Coder-7B-Instruct-GGUF", "qwen2.5-coder-7b-instruct-q4_k_m.gguf"),
-    "math-logic-7b":  ("bartowski/DeepSeek-R1-Distill-Qwen-7B-GGUF", "DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf"),
-    "gemma-pro-9b":     ("bartowski/gemma-2-9b-it-GGUF", "gemma-2-9b-it-Q4_K_M.gguf"),
-    "mistral-ultra-7b": ("bartowski/Mistral-7B-Instruct-v0.3-GGUF", "Mistral-7B-Instruct-v0.3-Q4_K_M.gguf"),
-    "hyper-1s":       ("bartowski/Llama-3.2-3B-Instruct-GGUF", "Llama-3.2-3B-Instruct-Q4_K_M.gguf"),
+    "hyper-1s":       ("Qwen/Qwen2.5-Coder-7B-Instruct-GGUF", "qwen2.5-coder-7b-instruct-q4_k_m.gguf"),
 }
 
 class OwnTokenizer:
@@ -129,7 +125,7 @@ class OwnBrainModel:
         if not llm:
             return ""
         try:
-            sys_p = CODE_SYSTEM_PROMPT if wants_code else QA_SYSTEM_PROMPT
+            sys_p = (CODE_SYSTEM_PROMPT if wants_code else QA_SYSTEM_PROMPT).format(model_name=self.active_slot or 'ultragods-0.1s')
             msgs = [{"role": "system", "content": sys_p}]
             if self.knowledge_q:
                 learned = "\n".join([f"Q: {q} -> A: {a}" for q, a in zip(self.knowledge_q[-4:], self.knowledge_a[-4:])])
@@ -155,7 +151,7 @@ class OwnBrainModel:
         if not self.custom_mod or not self.custom_tok:
             return ""
         try:
-            sys_p = CODE_SYSTEM_PROMPT if wants_code else QA_SYSTEM_PROMPT
+            sys_p = (CODE_SYSTEM_PROMPT if wants_code else QA_SYSTEM_PROMPT).format(model_name=self.active_slot or 'ultragods-0.1s')
             text = f"<|im_start|>system\n{sys_p}<|im_end|>\n<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n"
             inputs = self.custom_tok(text, return_tensors="pt")
             out = self.custom_mod.generate(
@@ -217,6 +213,23 @@ class OwnBrainModel:
 
     def reason_and_reply(self, prompt: str, tokenizer: OwnTokenizer, history=None, model_name: str = "ultragods-0.1s") -> str:
         raw, low = prompt.strip(), prompt.strip().lower()
+
+        # 0. Strict Identity & Creator Guard (Always returns Jilowa AI, Sumit Jilowa & active model name)
+        clean_id = re.sub(r"[^a-z0-9\s]", "", low).strip()
+        if any(q in clean_id for q in [
+            "your name", "tumhara naam", "aapka naam", "who are you", "tum kaun", "tum kon", "aap kaun",
+            "who created you", "who made you", "kisne banaya", "kisne bnaya", "creator", "developer",
+            "which model", "kaun sa model", "kon sa model", "model name"
+        ]):
+            if any(h in clean_id for h in ["tum", "aap", "naam", "kaun", "kon", "kisne", "bnaya", "banaya"]):
+                return (
+                    f"Mera naam **Jilowa AI** hai aur main abhi **`{model_name}`** model par kaam kar raha hoon. "
+                    f"Mujhe **Sumit Jilowa** ne scratch se design aur train karke banaya hai!"
+                )
+            return (
+                f"My name is **Jilowa AI**, currently running on the **`{model_name}`** model. "
+                f"I was created and trained from scratch by **Sumit Jilowa**!"
+            )
 
         if low.startswith(("write ", "read ", "open file ", "check ", "scan file ", "list files")):
             f = self.tool_files(raw)
