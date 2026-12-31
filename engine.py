@@ -214,6 +214,9 @@ class OwnBrainModel:
 
         # 0. Strict Identity, Model Name & Creator Guard
         clean_id = re.sub(r"[^a-z0-9\s]", "", low).strip()
+        if clean_id in {"hi", "hii", "hiii", "hello", "hey", "namaste"}:
+            return f"Hello! Main **Jilowa AI** (`{model_name}`) hoon. Bataiye aaj main aapki kya madad kar sakta hoon?"
+
         if any(q in clean_id for q in [
             "your name", "tumhara naam", "aapka naam", "who are you", "tum kaun", "tum kon", "aap kaun",
             "who created", "who made", "kisne banaya", "kisne bnaya", "creator", "developer",
