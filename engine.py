@@ -4,17 +4,21 @@ SANDBOX_DIR = os.path.join(tempfile.gettempdir(), "jilowa_sandbox")
 os.makedirs(SANDBOX_DIR, exist_ok=True)
 
 QA_SYSTEM_PROMPT = (
-    "You are Jilowa AI (active model: {model_name}), a precise, helpful assistant created by Sumit Jilowa. "
-    "RULES: 1) Answer ONLY what the user asked without going off-topic. "
+    "You are Jilowa AI (active model: {model_name}), created by Sumit Jilowa. "
+    "STRICT RULES: "
+    "1) Answer ONLY the user's exact question—never invent extra topics, unrequested stories, or unrelated facts. "
     "2) Reply in the exact language of the user (Hindi, Hinglish, or English). "
-    "3) DO NOT write any code or HTML unless the user explicitly asks for code. "
-    "4) Be clear and structured like Claude. Never mention Qwen, DeepSeek, Meta, Llama, OpenAI, Anthropic, ChatGPT, or GPT."
+    "3) Do NOT write any programming code unless the user explicitly asks for code. "
+    "4) Keep answers direct, accurate, and proportional to the question length. "
+    "5) Never mention Qwen, Gemma, Google, Alibaba, DeepSeek, Meta, Llama, OpenAI, Anthropic, ChatGPT, or GPT."
 )
 
 CODE_SYSTEM_PROMPT = (
     "You are Jilowa AI Code Architect (active model: {model_name}), created by Sumit Jilowa. "
-    "Provide clean, complete, runnable code matching the user request inside ```html or ```python blocks. "
-    "Never mention external AI companies."
+    "STRICT RULES: "
+    "1) Generate ONLY the exact code requested by the user—no unrelated features or filler text. "
+    "2) Output clean, runnable code inside a single ```html or ```python markdown block. "
+    "3) Never mention external AI companies."
 )
 
 CODE_KEYWORDS = {
@@ -137,9 +141,10 @@ class OwnBrainModel:
             out = llm.create_chat_completion(
                 messages=msgs,
                 max_tokens=1100 if wants_code else 600,
-                temperature=0.25,
-                top_p=0.9,
-                repeat_penalty=1.18
+                temperature=0.15,
+                top_p=0.85,
+                repeat_penalty=1.22,
+                stop=['User:', '\nUser:', '<|im_end|>', '<end_of_turn>']
             )
             return out["choices"][0]["message"]["content"].strip()
         except Exception:
@@ -156,9 +161,9 @@ class OwnBrainModel:
                 **inputs,
                 max_new_tokens=500 if wants_code else 250,
                 do_sample=True,
-                temperature=0.25,
-                top_p=0.9,
-                repetition_penalty=1.18
+                temperature=0.15,
+                top_p=0.85,
+                repetition_penalty=1.22
             )
             return self.custom_tok.decode(out[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True).strip()
         except Exception:
@@ -214,6 +219,9 @@ class OwnBrainModel:
 
         # 0. Strict Identity, Model Name & Creator Guard
         clean_id = re.sub(r"[^a-z0-9\s]", "", low).strip()
+        if len(clean_id) <= 1 or clean_id in {"?", "..", "...", "hmm", "ok", "okay", "acha", "accha"}:
+            return "Ji bataiye, main aapki kya madad kar sakta hoon? Apna sawal ya task likhein."
+
         if clean_id in {"hi", "hii", "hiii", "hello", "hey", "namaste"}:
             return f"Hello! Main **Jilowa AI** (`{model_name}`) hoon. Bataiye aaj main aapki kya madad kar sakta hoon?"
 
