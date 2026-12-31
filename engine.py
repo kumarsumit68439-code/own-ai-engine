@@ -1,31 +1,33 @@
-import os, re, ast, json, time, zipfile, operator, tempfile, subprocess
-from zoneinfo import ZoneInfo
-from datetime import datetime
+import os, re, gc, ast, json, time, tempfile, subprocess
 
 SANDBOX_DIR = os.path.join(tempfile.gettempdir(), "jilowa_sandbox")
 os.makedirs(SANDBOX_DIR, exist_ok=True)
 
 QA_SYSTEM_PROMPT = (
     "You are Jilowa AI, a precise, helpful assistant created by Sumit Jilowa. "
-    "RULES: "
-    "1) Answer ONLY what the user asked—do not go off-topic. "
+    "RULES: 1) Answer ONLY what the user asked without going off-topic. "
     "2) Reply in the exact language of the user (Hindi, Hinglish, or English). "
-    "3) DO NOT write any programming code or HTML unless the user explicitly asks for code. "
-    "4) Be clear, structured, and concise like Claude. Never mention third-party AI companies."
+    "3) DO NOT write any code or HTML unless the user explicitly asks for code. "
+    "4) Be clear and structured like Claude. Never mention Qwen, DeepSeek, Meta, Llama, OpenAI, or external providers."
 )
 
 CODE_SYSTEM_PROMPT = (
     "You are Jilowa AI Code Architect, created by Sumit Jilowa. "
-    "Provide clean, complete, bug-free, runnable code matching the user's exact request. "
-    "For websites or games, output a single self-contained ```html code block. "
-    "Never mention third-party AI companies."
+    "Provide clean, complete, runnable code matching the user request inside ```html or ```python blocks. "
+    "Never mention external AI companies."
 )
 
 CODE_KEYWORDS = {
     "code", "program", "script", "html", "css", "javascript", "js", "python",
-    "react", "java", "c++", "cpp", "rust", "sql", "api", "website", "webpage",
-    "landing page", "game", "3d", "app", "function", "bug", "error", "fix code",
-    "banao", "likho", "coding"
+    "react", "java", "cpp", "rust", "sql", "api", "website", "webpage",
+    "game", "3d", "app", "function", "bug", "error", "banao", "likho", "coding"
+}
+
+BRAIN_REGISTRY = {
+    "ultragods-0.1s": ("Qwen/Qwen2.5-7B-Instruct-GGUF", "qwen2.5-7b-instruct-q4_k_m.gguf"),
+    "coder-pro-32s":  ("Qwen/Qwen2.5-Coder-7B-Instruct-GGUF", "qwen2.5-coder-7b-instruct-q4_k_m.gguf"),
+    "math-logic-7b":  ("bartowski/DeepSeek-R1-Distill-Qwen-7B-GGUF", "DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf"),
+    "hyper-1s":       ("bartowski/Llama-3.2-3B-Instruct-GGUF", "Llama-3.2-3B-Instruct-Q4_K_M.gguf"),
 }
 
 class OwnTokenizer:
@@ -53,41 +55,37 @@ class OwnBrainModel:
     def __init__(self, vocab_size: int = 100, embed_dim: int = 128):
         self.vocab_size = vocab_size
         self.embed_dim = embed_dim
-        self.knowledge_q = []
-        self.knowledge_a = []
-        self.brain_7b = None
-        self.brain_3b = None
+        self.knowledge_q =
+        self.knowledge_a =
+        self.active_slot = None
+        self.active_llm = None
         self.custom_tok = None
         self.custom_mod = None
-        self._init_7b_brain()
-        self._init_3b_brain()
+        self._load_gguf_slot("ultragods-0.1s")
         self._init_custom_brain()
 
-    def _init_7b_brain(self):
+    def _load_gguf_slot(self, slot_name: str):
+        if slot_name not in BRAIN_REGISTRY:
+            slot_name = "ultragods-0.1s"
+        if self.active_slot == slot_name and self.active_llm is not None:
+            return self.active_llm
         try:
             from huggingface_hub import hf_hub_download
             from llama_cpp import Llama
-            p7 = hf_hub_download(
-                repo_id="Qwen/Qwen2.5-7B-Instruct-GGUF",
-                filename="qwen2.5-7b-instruct-q4_k_m.gguf"
-            )
-            self.brain_7b = Llama(model_path=p7, n_ctx=2048, n_threads=2, verbose=False)
-            print("✅ Self-Hosted 7B Brain Loaded!")
+            # Free previous model RAM cleanly so 16GB Space never crashes
+            if self.active_llm is not None:
+                del self.active_llm
+                self.active_llm = None
+                gc.collect()
+            repo_id, filename = BRAIN_REGISTRY[slot_name]
+            path = hf_hub_download(repo_id=repo_id, filename=filename)
+            self.active_llm = Llama(model_path=path, n_ctx=2048, n_threads=2, verbose=False)
+            self.active_slot = slot_name
+            print(f"✅ Active Brain Loaded: {slot_name}")
+            return self.active_llm
         except Exception as e:
-            print("7B standby:", e)
-
-    def _init_3b_brain(self):
-        try:
-            from huggingface_hub import hf_hub_download
-            from llama_cpp import Llama
-            p3 = hf_hub_download(
-                repo_id="bartowski/Llama-3.2-3B-Instruct-GGUF",
-                filename="Llama-3.2-3B-Instruct-Q4_K_M.gguf"
-            )
-            self.brain_3b = Llama(model_path=p3, n_ctx=2048, n_threads=2, verbose=False)
-            print("✅ Self-Hosted 3B Fast Brain Loaded!")
-        except Exception as e:
-            print("3B standby:", e)
+            print(f"Brain swap notice ({slot_name}):", e)
+            return self.active_llm
 
     def _init_custom_brain(self):
         try:
@@ -111,21 +109,21 @@ class OwnBrainModel:
         low = prompt.lower()
         words = set(re.findall(r"[a-z0-9\+]+", low))
         if words & CODE_KEYWORDS:
-            # Exclude false positives like "game of thrones" or "website kya hai"
             if any(q in low for q in ["kya hai", "what is", "who is", "meaning of", "define"]):
                 return False
             return True
         return False
 
     def _clean_output(self, text: str, wants_code: bool) -> str:
-        # Remove any accidental third-party provider names
-        text = re.sub(r'\b(Qwen|Alibaba|Meta|Llama|OpenAI|Anthropic|ChatGPT)\b', 'Jilowa AI', text, flags=re.I)
-        # If user did NOT ask for code, strip stray code blocks so AI never dumps unwanted code
+        # Strip DeepSeek <think> tags if present & mask third-party names
+        text = re.sub(r'<think>[\s\S]*?</think>', '', text).strip()
+        text = re.sub(r'\b(Qwen|Alibaba|DeepSeek|Meta|Llama|OpenAI|Anthropic|ChatGPT)\b', 'Jilowa AI', text, flags=re.I)
         if not wants_code and "```" in text:
             text = re.sub(r'```[\s\S]*?```', '', text).strip()
         return text.strip()
 
-    def _run_gguf(self, llm, prompt: str, wants_code: bool, history=None) -> str:
+    def _run_gguf(self, slot_name: str, prompt: str, wants_code: bool, history=None) -> str:
+        llm = self._load_gguf_slot(slot_name)
         if not llm:
             return ""
         try:
@@ -142,7 +140,7 @@ class OwnBrainModel:
 
             out = llm.create_chat_completion(
                 messages=msgs,
-                max_tokens=1100 if wants_code else 550,
+                max_tokens=1100 if wants_code else 600,
                 temperature=0.25,
                 top_p=0.9,
                 repeat_penalty=1.18
@@ -160,7 +158,7 @@ class OwnBrainModel:
             inputs = self.custom_tok(text, return_tensors="pt")
             out = self.custom_mod.generate(
                 **inputs,
-                max_new_tokens=500 if wants_code else 240,
+                max_new_tokens=500 if wants_code else 250,
                 do_sample=True,
                 temperature=0.25,
                 top_p=0.9,
@@ -218,30 +216,27 @@ class OwnBrainModel:
     def reason_and_reply(self, prompt: str, tokenizer: OwnTokenizer, history=None, model_name: str = "ultragods-0.1s") -> str:
         raw, low = prompt.strip(), prompt.strip().lower()
 
-        # 1. Sandboxed File & CLI Tools
         if low.startswith(("write ", "read ", "open file ", "check ", "scan file ", "list files")):
             f = self.tool_files(raw)
             if f: return f
         if low.startswith(("run ", "cli ", "exec ")):
             return self.tool_run_cli(re.sub(r'^(?:run|cli|exec)\s+', '', raw, flags=re.I).strip())
 
-        # 2. Strict Intent Detection (Prevents unwanted code on normal Q&A!)
         wants_code = self._is_code_request(raw)
 
-        # 3. Precision Model Routing (temperature=0.25 + repeat_penalty=1.18)
         if model_name == "god-20b":
-            ans = self._run_custom(raw, wants_code) or self._run_gguf(self.brain_7b, raw, wants_code, history)
-        elif model_name == "hyper-1s":
-            ans = self._run_gguf(self.brain_3b, raw, wants_code, history) or self._run_gguf(self.brain_7b, raw, wants_code, history)
+            ans = self._run_custom(raw, wants_code) or self._run_gguf("ultragods-0.1s", raw, wants_code, history)
+        elif model_name in BRAIN_REGISTRY:
+            ans = self._run_gguf(model_name, raw, wants_code, history) or self._run_custom(raw, wants_code)
         else:
-            ans = self._run_gguf(self.brain_7b, raw, wants_code, history) or self._run_gguf(self.brain_3b, raw, wants_code, history) or self._run_custom(raw, wants_code)
+            ans = self._run_gguf("ultragods-0.1s", raw, wants_code, history) or self._run_custom(raw, wants_code)
 
         if ans:
             cleaned = self._clean_output(ans, wants_code)
             if cleaned:
                 return cleaned
 
-        return f"**Jilowa {model_name}** neural engine is warming up. Please send your question again in a few seconds!"
+        return f"**Jilowa {model_name}** brain is loading into memory (~20s). Please send your message again!"
 
     @classmethod
     def load(cls, filepath="own_brain_v1.json"):
