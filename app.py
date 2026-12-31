@@ -38,7 +38,7 @@ if know_col is not None:
         pass
 model._rebuild_matrix(tokenizer)
 
-ALLOWED_MODELS = {"ultragods-0.1s", "hyper-1s", "god-20b"}
+ALLOWED_MODELS = {"ultragods-0.1s", "Sonnet-0.1", "hyper-1s", "god-20b"}
 RATE_TRACKER = {}
 
 def check_rate_limit(identifier: str, max_per_min: int = 40) -> bool:
