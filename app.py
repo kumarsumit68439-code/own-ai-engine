@@ -305,74 +305,12 @@ from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn, uuid, time as _time
 
-api_app = FastAPI(title="Jilowa Own AI API")
-api_app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-@api_app.get("/health")
-def health():
-    return {"status": "ok", "models": list(ALLOWED_MODELS)}
-
-@api_app.get("/v1/models")
-def list_models():
-    return {
-        "object": "list",
-        "data": [{"id": m, "object": "model", "owned_by": "sumit-jilowa"} for m in ALLOWED_MODELS]
-    }
-
-@api_app.post("/v1/chat/completions")
-async def openai_chat_completions(req: Request):
-    auth = req.headers.get("authorization", "")
-    if not auth.startswith("Bearer ") or len(auth.split(" ", 1)[1].strip()) < 6:
-        raise HTTPException(status_code=401, detail="Invalid or missing Bearer sk-own-... API key")
-    body = await req.json()
-    m_req = str(body.get("model", "ultragods-0.1s"))
-    model_name = "Sonnet-0.1" if m_req.lower() == "sonnet-0.1" else (m_req if m_req in ALLOWED_MODELS else "ultragods-0.1s")
-    msgs = body.get("messages", [])
-    prompt = ""
-    history = []
-    for m in msgs:
-        if m.get("role") == "user":
-            if prompt:
-                history.append({"prompt": prompt})
-            prompt = str(m.get("content", ""))
-    if not prompt:
-        raise HTTPException(status_code=400, detail="Missing user message")
-    t0 = _time.time()
-    reply = brain.reason_and_reply(prompt, tokenizer, history=history, model_name=model_name)
-    latency_ms = int((_time.time() - t0) * 1000)
-    return {
-        "id": f"chatcmpl-{uuid.uuid4().hex[:12]}",
-        "object": "chat.completion",
-        "created": int(_time.time()),
-        "model": model_name,
-        "latency_ms": latency_ms,
-        "choices": [{
-            "index": 0,
-            "message": {"role": "assistant", "content": reply},
-            "finish_reason": "stop"
-        }],
-        "usage": {
-            "prompt_tokens": len(prompt.split()),
-            "completion_tokens": len(reply.split()),
-            "total_tokens": len(prompt.split()) + len(reply.split())
-        }
-    }
-
-app_mounted = gr.mount_gradio_app(api_app, demo, path="/")
-
-
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn, uuid, time as _time
 
-api_app = FastAPI(title="Jilowa Own AI API")
-api_app.add_middleware(
+fastapi_app = FastAPI(title="Jilowa Own AI API")
+fastapi_app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
     allow_credentials=True,
@@ -380,57 +318,40 @@ api_app.add_middleware(
     allow_headers=["*"],
 )
 
-@api_app.get("/health")
-def health():
-    return {"status": "ok", "models": list(ALLOWED_MODELS)}
+@fastapi_app.get("/v1/models")
+def v1_models():
+    return {"object": "list", "data": [{"id": m, "object": "model", "owned_by": "sumit-jilowa"} for m in ["ultragods-0.1s", "Sonnet-0.1", "hyper-1s", "god-20b"]]}
 
-@api_app.get("/v1/models")
-def list_models():
-    return {
-        "object": "list",
-        "data": [{"id": m, "object": "model", "owned_by": "sumit-jilowa"} for m in ALLOWED_MODELS]
-    }
-
-@api_app.post("/v1/chat/completions")
-async def openai_chat_completions(req: Request):
+@fastapi_app.post("/v1/chat/completions")
+async def v1_chat(req: Request):
     auth = req.headers.get("authorization", "")
     if not auth.startswith("Bearer ") or len(auth.split(" ", 1)[1].strip()) < 6:
-        raise HTTPException(status_code=401, detail="Invalid or missing Bearer sk-own-... API key")
+        raise HTTPException(status_code=401, detail="Invalid Bearer sk-own-... API key")
     body = await req.json()
     m_req = str(body.get("model", "ultragods-0.1s"))
-    model_name = "Sonnet-0.1" if m_req.lower() == "sonnet-0.1" else (m_req if m_req in ALLOWED_MODELS else "ultragods-0.1s")
+    model_name = "Sonnet-0.1" if m_req.lower() == "sonnet-0.1" else (m_req if m_req in {"ultragods-0.1s", "Sonnet-0.1", "hyper-1s", "god-20b"} else "ultragods-0.1s")
     msgs = body.get("messages", [])
-    prompt = ""
-    history = []
-    for m in msgs:
-        if m.get("role") == "user":
+    prompt, history = "", []
+    for item in msgs:
+        if item.get("role") == "user":
             if prompt:
                 history.append({"prompt": prompt})
-            prompt = str(m.get("content", ""))
+            prompt = str(item.get("content", ""))
     if not prompt:
         raise HTTPException(status_code=400, detail="Missing user message")
     t0 = _time.time()
     reply = brain.reason_and_reply(prompt, tokenizer, history=history, model_name=model_name)
-    latency_ms = int((_time.time() - t0) * 1000)
     return {
         "id": f"chatcmpl-{uuid.uuid4().hex[:12]}",
         "object": "chat.completion",
         "created": int(_time.time()),
         "model": model_name,
-        "latency_ms": latency_ms,
-        "choices": [{
-            "index": 0,
-            "message": {"role": "assistant", "content": reply},
-            "finish_reason": "stop"
-        }],
-        "usage": {
-            "prompt_tokens": len(prompt.split()),
-            "completion_tokens": len(reply.split()),
-            "total_tokens": len(prompt.split()) + len(reply.split())
-        }
+        "latency_ms": int((_time.time() - t0) * 1000),
+        "choices": [{"index": 0, "message": {"role": "assistant", "content": reply}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": len(prompt.split()), "completion_tokens": len(reply.split()), "total_tokens": len(prompt.split()) + len(reply.split())}
     }
 
-app = gr.mount_gradio_app(api_app, demo, path="/")
+app = gr.mount_gradio_app(fastapi_app, demo, path="/")
 
 if __name__ == "__main__":
     uvicorn.run(app, host="0.0.0.0", port=7860)
