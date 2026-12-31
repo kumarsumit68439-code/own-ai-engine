@@ -340,7 +340,8 @@ async def v1_chat(req: Request):
     if not prompt:
         raise HTTPException(status_code=400, detail="Missing user message")
     t0 = _time.time()
-    reply = brain.reason_and_reply(prompt, tokenizer, history=history, model_name=model_name)
+    eng = globals().get("brain") or globals().get("model") or OwnBrainModel.load()
+    reply = eng.reason_and_reply(prompt, tokenizer, history=history, model_name=model_name)
     return {
         "id": f"chatcmpl-{uuid.uuid4().hex[:12]}",
         "object": "chat.completion",
