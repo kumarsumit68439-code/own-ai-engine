@@ -5,13 +5,25 @@ from datetime import datetime
 SANDBOX_DIR = os.path.join(tempfile.gettempdir(), "jilowa_sandbox")
 os.makedirs(SANDBOX_DIR, exist_ok=True)
 
-SYSTEM_PROMPT = (
-    "You are Jilowa AI (running on Jilowa Own Neural Engine: ultragods-0.1s, hyper-1s, god-20b), "
-    "created by Sumit Jilowa. Always reply in the user's exact language and tone (Hindi, Hinglish, or English). "
-    "Be clear, structured, helpful, and direct like Claude. When asked for code, websites, or 3D games, "
-    "provide complete, clean, working single-file code inside ```html or ```python markdown blocks. "
-    "Never mention Qwen, Alibaba, Meta, Llama, OpenAI, or any external AI provider."
+QA_QA_SYSTEM_PROMPT = (
+    "You are Jilowa AI, a precise, helpful assistant created by Sumit Jilowa. "
+    "RULES: 1) Answer ONLY what the user asked without going off-topic. "
+    "2) Reply in the exact language of the user (Hindi, Hinglish, or English). "
+    "3) DO NOT write any code or HTML unless the user explicitly asks for code. "
+    "4) Be clear and structured like Claude. Never mention third-party AI companies."
 )
+
+CODE_QA_SYSTEM_PROMPT = (
+    "You are Jilowa AI Code Architect, created by Sumit Jilowa. "
+    "Provide clean, complete, runnable code matching the user request inside ```html or ```python blocks. "
+    "Never mention third-party AI companies."
+)
+
+CODE_KEYWORDS = {
+    "code", "program", "script", "html", "css", "javascript", "js", "python",
+    "react", "java", "cpp", "rust", "sql", "api", "website", "webpage",
+    "game", "3d", "app", "function", "bug", "error", "banao", "likho", "coding"
+}
 
 class OwnTokenizer:
     def __init__(self, text=""):
@@ -66,8 +78,8 @@ class OwnBrainModel:
             return ""
         try:
             out = self.brain_3b.create_chat_completion(
-                messages=[{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": prompt}],
-                max_tokens=700, temperature=0.6
+                messages=[{"role": "system", "content": QA_SYSTEM_PROMPT}, {"role": "user", "content": prompt}],
+                max_tokens=700, temperature=0.25, top_p=0.9, repeat_penalty=1.18
             )
             return out["choices"][0]["message"]["content"].strip()
         except Exception:
@@ -115,7 +127,7 @@ class OwnBrainModel:
         if not self.brain_7b:
             return ""
         try:
-            msgs = [{"role": "system", "content": SYSTEM_PROMPT}]
+            msgs = [{"role": "system", "content": QA_SYSTEM_PROMPT}]
             if self.knowledge_q:
                 learned = "\n".join([f"Q: {q} -> A: {a}" for q, a in zip(self.knowledge_q[-5:], self.knowledge_a[-5:])])
                 msgs.append({"role": "system", "content": f"Learned Knowledge:\n{learned}"})
@@ -128,7 +140,7 @@ class OwnBrainModel:
             out = self.brain_7b.create_chat_completion(
                 messages=msgs,
                 max_tokens=900,
-                temperature=0.6
+                temperature=0.25, top_p=0.9, repeat_penalty=1.18
             )
             return out["choices"][0]["message"]["content"].strip()
         except Exception:
@@ -138,9 +150,9 @@ class OwnBrainModel:
         if not self.custom_mod or not self.custom_tok:
             return ""
         try:
-            text = f"<|im_start|>system\n{SYSTEM_PROMPT}<|im_end|>\n<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n"
+            text = f"<|im_start|>system\n{QA_SYSTEM_PROMPT}<|im_end|>\n<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n"
             inputs = self.custom_tok(text, return_tensors="pt")
-            out = self.custom_mod.generate(**inputs, max_new_tokens=360, do_sample=True, temperature=0.6)
+            out = self.custom_mod.generate(**inputs, max_new_tokens=360, do_sample=True, temperature=0.25, top_p=0.9, repeat_penalty=1.18)
             return self.custom_tok.decode(out[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True).strip()
         except Exception:
             return ""

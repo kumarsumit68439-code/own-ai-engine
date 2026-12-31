@@ -33,7 +33,7 @@ def load_all_datasets():
                     continue
                 try:
                     obj = json.loads(line)
-                    q = (obj.get("prompt") or obj.get("question") or obj.get("input") or obj.get("user") or "").strip()
+                    q = (obj.get("instruction") or obj.get("prompt") or obj.get("question") or obj.get("input") or obj.get("user") or "").strip()
                     a = (obj.get("response") or obj.get("answer") or obj.get("output") or obj.get("ai") or "").strip()
                     if q and a and q.lower() not in seen_q:
                         pairs.append((q, a))
