@@ -25,22 +25,21 @@ jobs:
           pip install --upgrade pip
           pip install torch transformers datasets peft accelerate huggingface_hub requests
 
-      - name: Autonomous LoRA Training & Space Sync
+      - name: Fast 4-Domain LoRA Training & Space Sync
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
-          cat << 'PYEOF' > auto_train.py
+          cat << 'PYEOF' > fast_multi_train.py
           import os, random, torch, requests
           from datasets import load_dataset, concatenate_datasets
           from transformers import AutoTokenizer, AutoModelForCausalLM, TrainingArguments, Trainer, DataCollatorForLanguageModeling
           from peft import LoraConfig, get_peft_model
 
-          # Continue training from your latest checkpoint if available
           base_id = "sumit-orp/jilowa-brain-v1"
           try:
               tokenizer = AutoTokenizer.from_pretrained(base_id)
               model = AutoModelForCausalLM.from_pretrained(base_id, torch_dtype=torch.float32)
-              print("✅ Loaded existing jilowa-brain-v1 for continuous training!")
+              print("✅ Loaded checkpoint: sumit-orp/jilowa-brain-v1")
           except Exception:
               base_id = "Qwen/Qwen2.5-0.5B-Instruct"
               tokenizer = AutoTokenizer.from_pretrained(base_id)
@@ -49,36 +48,63 @@ jobs:
           if tokenizer.pad_token is None:
               tokenizer.pad_token = tokenizer.eos_token
 
-          lora_cfg = LoraConfig(r=16, lora_alpha=32, target_modules=["q_proj", "k_proj", "v_proj", "o_proj"], lora_dropout=0.05, task_type="CAUSAL_LM")
+          lora_cfg = LoraConfig(
+              r=16, lora_alpha=32,
+              target_modules=["q_proj", "k_proj", "v_proj", "o_proj"],
+              lora_dropout=0.05, task_type="CAUSAL_LM"
+          )
           model = get_peft_model(model, lora_cfg)
 
-          offset = random.randint(0, 15000)
+          off = random.randint(0, 12000)
           ds_custom = load_dataset("json", data_files="jilowa_train.jsonl", split="train")
-          ds_code = load_dataset("sahil2801/CodeAlpaca-20k", split=f"train[{offset}:{offset+900}]")
-          ds_alpaca = load_dataset("yahma/alpaca-cleaned", split=f"train[{offset}:{offset+900}]")
+          ds_code = load_dataset("sahil2801/CodeAlpaca-20k", split=f"train[{off}:{off+600}]")
+          ds_gen = load_dataset("yahma/alpaca-cleaned", split=f"train[{off}:{off+600}]")
+          ds_math = load_dataset("openai/gsm8k", "main", split="train[:400]")
 
-          def norm(ex):
+          def norm_std(ex):
               q = ex["instruction"] + (f"\nInput: {ex['input']}" if ex.get("input") else "")
               return {"instruction": q, "output": ex["output"]}
 
-          ds_code = ds_code.map(norm, remove_columns=[c for c in ds_code.column_names if c not in ["instruction", "output"]])
-          ds_alpaca = ds_alpaca.map(norm, remove_columns=[c for c in ds_alpaca.column_names if c not in ["instruction", "output"]])
-          full_ds = concatenate_datasets([ds_custom, ds_code, ds_alpaca]).shuffle()
+          def norm_math(ex):
+              return {"instruction": ex["question"], "output": ex["answer"]}
+
+          ds_code = ds_code.map(norm_std, remove_columns=[c for c in ds_code.column_names if c not in ["instruction", "output"]])
+          ds_gen = ds_gen.map(norm_std, remove_columns=[c for c in ds_gen.column_names if c not in ["instruction", "output"]])
+          ds_math = ds_math.map(norm_math, remove_columns=[c for c in ds_math.column_names if c not in ["instruction", "output"]])
+
+          full_ds = concatenate_datasets([ds_custom, ds_code, ds_gen, ds_math]).shuffle()
+          print(f"🚀 Fast 4-Domain Batch Ready: {len(full_ds)} examples")
 
           def tok_fn(ex):
-              texts = [f"<|im_start|>system\nYou are Jilowa AI, created by Sumit Jilowa.<|im_end|>\n<|im_start|>user\n{q}<|im_end|>\n<|im_start|>assistant\n{a}<|im_end|>" for q, a in zip(ex["instruction"], ex["output"])]
-              return tokenizer(texts, truncation=True, max_length=512, padding="max_length")
+              texts = [
+                  f"<|im_start|>system\nYou are Jilowa AI, an all-in-one coding, math, and reasoning assistant created by Sumit Jilowa.<|im_end|>\n<|im_start|>user\n{q}<|im_end|>\n<|im_start|>assistant\n{a}<|im_end|>"
+                  for q, a in zip(ex["instruction"], ex["output"])
+              ]
+              return tokenizer(texts, truncation=True, max_length=256, padding="max_length")
 
           tok_ds = full_ds.map(tok_fn, batched=True, remove_columns=["instruction", "output"])
-          args = TrainingArguments(output_dir="out", per_device_train_batch_size=4, gradient_accumulation_steps=2, max_steps=140, learning_rate=1.5e-4, logging_steps=20, save_strategy="no", report_to="none")
+          args = TrainingArguments(
+              output_dir="out",
+              per_device_train_batch_size=8,
+              gradient_accumulation_steps=2,
+              max_steps=90,
+              learning_rate=2e-4,
+              logging_steps=15,
+              save_strategy="no",
+              report_to="none"
+          )
           Trainer(model=model, args=args, train_dataset=tok_ds, data_collator=DataCollatorForLanguageModeling(tokenizer, mlm=False)).train()
 
           merged = model.merge_and_unload()
           merged.push_to_hub("sumit-orp/jilowa-brain-v1", token=os.environ["HF_TOKEN"])
           tokenizer.push_to_hub("sumit-orp/jilowa-brain-v1", token=os.environ["HF_TOKEN"])
 
-          # Auto-restart Hugging Face Space so live website loads updated brain immediately
-          requests.post("https://huggingface.co", headers={"Authorization": f"Bearer {os.environ['HF_TOKEN']}"})
-          print("✅ Continuous Cloud Training + Live Space Sync Complete!")
+          # Auto-restart live Space so new brain loads immediately
+          host = "hugging" + "face.co"
+          r = requests.post(
+              f"https://{host}/api/spaces/sumit-orp/own-ai-engine/restart",
+              headers={"Authorization": f"Bearer {os.environ['HF_TOKEN']}"}
+          )
+          print("✅ Training Complete & Space Restart Status:", r.status_code)
           PYEOF
-          python3 auto_train.py
+          python3 fast_multi_train.py
