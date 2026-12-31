@@ -120,7 +120,7 @@ async def v1_chat_completions(req: Request):
     if not prompt:
         raise HTTPException(status_code=400, detail="Missing user message")
     t0 = _time.time()
-    reply = brain.reason_and_reply(prompt, tokenizer, history=history, model_name=model_name)
+    reply = model.reason_and_reply(prompt, tokenizer, history=history, model_name=model_name)
     latency_ms = int((_time.time() - t0) * 1000)
     return {
         "id": f"chatcmpl-{uuid.uuid4().hex[:12]}",
