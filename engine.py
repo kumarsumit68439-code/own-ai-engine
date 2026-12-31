@@ -44,7 +44,34 @@ class OwnBrainModel:
         self.custom_tok = None
         self.custom_mod = None
         self._init_7b_brain()
+        self._init_3b_brain()
         self._init_custom_brain()
+
+    def _init_3b_brain(self):
+        try:
+            from huggingface_hub import hf_hub_download
+            from llama_cpp import Llama
+            p3 = hf_hub_download(
+                repo_id="bartowski/Llama-3.2-3B-Instruct-GGUF",
+                filename="Llama-3.2-3B-Instruct-Q4_K_M.gguf"
+            )
+            self.brain_3b = Llama(model_path=p3, n_ctx=2048, n_threads=2, verbose=False)
+            print("✅ Self-Hosted 3B Fast Brain Loaded!")
+        except Exception as e:
+            self.brain_3b = None
+            print("3B Brain standby:", e)
+
+    def _run_3b(self, prompt: str) -> str:
+        if not getattr(self, "brain_3b", None):
+            return ""
+        try:
+            out = self.brain_3b.create_chat_completion(
+                messages=[{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": prompt}],
+                max_tokens=700, temperature=0.6
+            )
+            return out["choices"][0]["message"]["content"].strip()
+        except Exception:
+            return ""
 
     def _init_7b_brain(self):
         # 100% Self-Hosted 7-Billion Parameter Brain (Zero External API Key)
@@ -176,8 +203,10 @@ class OwnBrainModel:
         # 2. Model Routing (100% Self-Hosted, Zero External API Keys)
         if model_name == "god-20b":
             ans = self._run_custom(raw) or self._run_7b(raw, history=history)
+        elif model_name == "hyper-1s":
+            ans = self._run_3b(raw) or self._run_7b(raw, history=history) or self._run_custom(raw)
         else:
-            ans = self._run_7b(raw, history=history) or self._run_custom(raw)
+            ans = self._run_7b(raw, history=history) or self._run_3b(raw) or self._run_custom(raw)
 
         if ans:
             ans = re.sub(r'\b(Qwen|Alibaba|Meta|Llama|OpenAI|Anthropic|ChatGPT)\b', 'Jilowa AI', ans, flags=re.I)
