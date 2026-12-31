@@ -96,3 +96,46 @@ async def generate(req: ChatReq, authorization: str = Header(None)):
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=int(os.getenv("PORT", 8000)))
+
+
+from fastapi import Request, HTTPException
+import uuid, time as _time
+
+@app.post("/v1/chat/completions")
+async def v1_chat_completions(req: Request):
+    auth = req.headers.get("authorization", "")
+    if not auth.startswith("Bearer ") or len(auth.split(" ", 1)[1].strip()) < 6:
+        raise HTTPException(status_code=401, detail="Invalid or missing Bearer sk-own-... API key")
+    body = await req.json()
+    m_req = str(body.get("model", "ultragods-0.1s"))
+    model_name = "Sonnet-0.1" if m_req.lower() == "sonnet-0.1" else (m_req if m_req in {"ultragods-0.1s", "Sonnet-0.1", "hyper-1s", "god-20b"} else "ultragods-0.1s")
+    msgs = body.get("messages", [])
+    prompt = ""
+    history = []
+    for m in msgs:
+        if m.get("role") == "user":
+            if prompt:
+                history.append({"prompt": prompt})
+            prompt = str(m.get("content", ""))
+    if not prompt:
+        raise HTTPException(status_code=400, detail="Missing user message")
+    t0 = _time.time()
+    reply = brain.reason_and_reply(prompt, tokenizer, history=history, model_name=model_name)
+    latency_ms = int((_time.time() - t0) * 1000)
+    return {
+        "id": f"chatcmpl-{uuid.uuid4().hex[:12]}",
+        "object": "chat.completion",
+        "created": int(_time.time()),
+        "model": model_name,
+        "latency_ms": latency_ms,
+        "choices": [{
+            "index": 0,
+            "message": {"role": "assistant", "content": reply},
+            "finish_reason": "stop"
+        }],
+        "usage": {
+            "prompt_tokens": len(prompt.split()),
+            "completion_tokens": len(reply.split()),
+            "total_tokens": len(prompt.split()) + len(reply.split())
+        }
+    }
