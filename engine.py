@@ -27,6 +27,8 @@ BRAIN_REGISTRY = {
     "ultragods-0.1s": ("Qwen/Qwen2.5-7B-Instruct-GGUF", "qwen2.5-7b-instruct-q4_k_m.gguf"),
     "coder-pro-32s":  ("Qwen/Qwen2.5-Coder-7B-Instruct-GGUF", "qwen2.5-coder-7b-instruct-q4_k_m.gguf"),
     "math-logic-7b":  ("bartowski/DeepSeek-R1-Distill-Qwen-7B-GGUF", "DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf"),
+    "gemma-pro-9b":     ("bartowski/gemma-2-9b-it-GGUF", "gemma-2-9b-it-Q4_K_M.gguf"),
+    "mistral-ultra-7b": ("bartowski/Mistral-7B-Instruct-v0.3-GGUF", "Mistral-7B-Instruct-v0.3-Q4_K_M.gguf"),
     "hyper-1s":       ("bartowski/Llama-3.2-3B-Instruct-GGUF", "Llama-3.2-3B-Instruct-Q4_K_M.gguf"),
 }
 
@@ -117,7 +119,7 @@ class OwnBrainModel:
     def _clean_output(self, text: str, wants_code: bool) -> str:
         # Strip DeepSeek <think> tags if present & mask third-party names
         text = re.sub(r'<think>[\s\S]*?</think>', '', text).strip()
-        text = re.sub(r'\b(Qwen|Alibaba|DeepSeek|Meta|Llama|OpenAI|Anthropic|ChatGPT)\b', 'Jilowa AI', text, flags=re.I)
+        text = re.sub(r'\b(Qwen|Alibaba|DeepSeek|Gemma|Google|Mistral|Meta|Llama|OpenAI|Anthropic|ChatGPT)\b', 'Jilowa AI', text, flags=re.I)
         if not wants_code and "```" in text:
             text = re.sub(r'```[\s\S]*?```', '', text).strip()
         return text.strip()
