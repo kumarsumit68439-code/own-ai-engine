@@ -106,7 +106,12 @@ class OwnBrainModel:
                     msgs.append({"role": "user", "content": h["prompt"]})
         msgs.append({"role": "user", "content": prompt})
 
-        backend_model = "Qwen/Qwen2.5-Coder-32B-Instruct" if (model_name == "hyper-1s" or wants_code) else "Qwen/Qwen2.5-72B-Instruct"
+        if model_name == "hyper-1s" or wants_code:
+            backend_model = "Qwen/Qwen2.5-Coder-32B-Instruct"
+        elif model_name == "Sonnet-0.1":
+            backend_model = "deepseek-ai/DeepSeek-R1-Distill-Llama-70B"
+        else:
+            backend_model = "Qwen/Qwen2.5-72B-Instruct"
         try:
             r = requests.post(
                 "https://huggingface.co",
