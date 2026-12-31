@@ -23,7 +23,7 @@ jobs:
 
       - name: Install PyTorch & Transformers
         run: |
-          pip install --no-cache-dir torch --index-url https://pytorch.org
+          pip install --no-cache-dir torch
           pip install --no-cache-dir transformers datasets accelerate huggingface_hub pymongo
 
       - name: Run Autonomous Multi-Domain Fine-Tuning
