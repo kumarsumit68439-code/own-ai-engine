@@ -115,7 +115,7 @@ class OwnBrainModel:
     def _clean_output(self, text: str, wants_code: bool) -> str:
         # Strip DeepSeek <think> tags if present & mask third-party names
         text = re.sub(r'<think>[\s\S]*?</think>', '', text).strip()
-        text = re.sub(r'\b(Qwen|Alibaba|DeepSeek|Gemma|Google|Mistral|Meta|Llama|OpenAI|Anthropic|ChatGPT)\b', 'Jilowa AI', text, flags=re.I)
+        text = re.sub(r'\b(Qwen|Alibaba|DeepSeek|Gemma|Google|Mistral|Meta|Llama|OpenAI|Anthropic|ChatGPT|GPT)\b', 'Jilowa AI', text, flags=re.I)
         if not wants_code and "```" in text:
             text = re.sub(r'```[\s\S]*?```', '', text).strip()
         return text.strip()
@@ -214,21 +214,21 @@ class OwnBrainModel:
     def reason_and_reply(self, prompt: str, tokenizer: OwnTokenizer, history=None, model_name: str = "ultragods-0.1s") -> str:
         raw, low = prompt.strip(), prompt.strip().lower()
 
-        # 0. Strict Identity & Creator Guard (Always returns Jilowa AI, Sumit Jilowa & active model name)
+        # 0. Strict Identity, Model Name & Creator Guard
         clean_id = re.sub(r"[^a-z0-9\s]", "", low).strip()
         if any(q in clean_id for q in [
             "your name", "tumhara naam", "aapka naam", "who are you", "tum kaun", "tum kon", "aap kaun",
-            "who created you", "who made you", "kisne banaya", "kisne bnaya", "creator", "developer",
-            "which model", "kaun sa model", "kon sa model", "model name"
+            "who created", "who made", "kisne banaya", "kisne bnaya", "creator", "developer",
+            "which model", "kaun sa model", "kon sa model", "konse model", "konsa model", "model name"
         ]):
-            if any(h in clean_id for h in ["tum", "aap", "naam", "kaun", "kon", "kisne", "bnaya", "banaya"]):
+            if any(h in clean_id for h in ["tum", "aap", "naam", "kaun", "kon", "konse", "konsa", "kisne", "bnaya", "banaya"]):
                 return (
                     f"Mera naam **Jilowa AI** hai aur main abhi **`{model_name}`** model par kaam kar raha hoon. "
-                    f"Mujhe **Sumit Jilowa** ne scratch se design aur train karke banaya hai!"
+                    f"Mujhe **Sumit Jilowa** ne design aur train karke banaya hai."
                 )
             return (
                 f"My name is **Jilowa AI**, currently running on the **`{model_name}`** model. "
-                f"I was created and trained from scratch by **Sumit Jilowa**!"
+                f"I was created and trained by **Sumit Jilowa**."
             )
 
         if low.startswith(("write ", "read ", "open file ", "check ", "scan file ", "list files")):
@@ -239,11 +239,10 @@ class OwnBrainModel:
 
         wants_code = self._is_code_request(raw)
 
-        if model_name == "god-20b":
-            ans = self._run_custom(raw, wants_code) or self._run_gguf("ultragods-0.1s", raw, wants_code, history)
-        elif model_name in BRAIN_REGISTRY:
-            ans = self._run_gguf(model_name, raw, wants_code, history) or self._run_custom(raw, wants_code)
+        if model_name == "hyper-1s":
+            ans = self._run_gguf("hyper-1s", raw, wants_code, history) or self._run_gguf("ultragods-0.1s", raw, wants_code, history)
         else:
+            # Both ultragods-0.1s and god-20b use the 7-Billion Parameter Flagship Brain with Jilowa Identity
             ans = self._run_gguf("ultragods-0.1s", raw, wants_code, history) or self._run_custom(raw, wants_code)
 
         if ans:
