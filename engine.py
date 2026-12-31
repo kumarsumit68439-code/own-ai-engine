@@ -66,25 +66,29 @@ class OwnBrainModel:
         return datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%A, %d %B %Y, %I:%M %p IST")
 
     def _load_gguf_slot(self, slot_name: str):
-        if slot_name not in BRAIN_REGISTRY:
-            slot_name = "ultragods-0.1s"
-        if self.active_slot == slot_name and self.active_llm is not None:
+        mapping = {
+            "ultragods-0.1s": "Qwen/Qwen2.5-1.5B-Instruct",
+            "Sonnet-0.1":     "Qwen/Qwen2.5-1.5B-Instruct",
+            "hyper-1s":       "Qwen/Qwen2.5-Coder-1.5B-Instruct"
+        }
+        mid = mapping.get(slot_name, "Qwen/Qwen2.5-1.5B-Instruct")
+        if self.active_slot == mid and self.active_llm is not None:
             return self.active_llm
         try:
-            from huggingface_hub import hf_hub_download
-            from llama_cpp import Llama
+            import torch
+            from transformers import AutoTokenizer, AutoModelForCausalLM
             if self.active_llm is not None:
                 del self.active_llm
                 self.active_llm = None
                 gc.collect()
-            repo_id, filename = BRAIN_REGISTRY[slot_name]
-            path = hf_hub_download(repo_id=repo_id, filename=filename)
-            self.active_llm = Llama(model_path=path, n_ctx=2048, n_threads=2, verbose=False)
-            self.active_slot = slot_name
-            print(f"✅ Active Brain Loaded: {slot_name}")
+            tok = AutoTokenizer.from_pretrained(mid)
+            mod = AutoModelForCausalLM.from_pretrained(mid, torch_dtype=torch.float32)
+            self.active_llm = (tok, mod)
+            self.active_slot = mid
+            print(f"✅ Loaded Transformers Brain: {mid}")
             return self.active_llm
         except Exception as e:
-            print(f"Brain swap notice ({slot_name}):", e)
+            print("Brain load error:", e)
             return self.active_llm
 
     def _init_custom_brain(self):
@@ -123,35 +127,29 @@ class OwnBrainModel:
         return text.strip()
 
     def _run_gguf(self, slot_name: str, prompt: str, wants_code: bool, model_name: str, history=None) -> str:
-        llm = self._load_gguf_slot(slot_name)
-        if not llm:
+        pair = self._load_gguf_slot(slot_name)
+        if not pair:
             return ""
+        tok, mod = pair
         try:
             sys_p = (CODE_SYSTEM_PROMPT if wants_code else QA_SYSTEM_PROMPT).format(
                 model_name=model_name, live_dt=self._get_ist_now()
             )
-            msgs = [{"role": "system", "content": sys_p}]
-            if self.knowledge_q:
-                learned = "\n".join([f"Q: {q} -> A: {a}" for q, a in zip(self.knowledge_q[-4:], self.knowledge_a[-4:])])
-                msgs.append({"role": "system", "content": f"Verified Facts:\n{learned}"})
-            if history:
-                for h in history[-2:]:
-                    if h.get("prompt"):
-                        msgs.append({"role": "user", "content": h["prompt"]})
-            msgs.append({"role": "user", "content": prompt})
-
-            out = llm.create_chat_completion(
-                messages=msgs,
-                max_tokens=900 if wants_code else 450,
+            full_prompt = f"<|im_start|>system\n{sys_p}<|im_end|>\n<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n"
+            inputs = tok(full_prompt, return_tensors="pt")
+            in_len = inputs.get("input_ids").shape[-1]
+            out = mod.generate(
+                **inputs,
+                max_new_tokens=750 if wants_code else 320,
+                do_sample=True,
                 temperature=0.15,
                 top_p=0.85,
-                repeat_penalty=1.22,
-                stop=["User:", "\nUser:", "<|im_end|>", "<end_of_turn>"]
+                repetition_penalty=1.2
             )
-            choices = out.get("choices", list())
-            return choices[0]["message"]["content"].strip() if choices else ""
+            gen_ids = out.tolist().pop()[in_len:]
+            return tok.decode(gen_ids, skip_special_tokens=True).strip()
         except Exception as e:
-            print("GGUF inference error:", e)
+            print("Inference error:", e)
             return ""
 
     def _run_custom_only(self, prompt: str, wants_code: bool, model_name: str) -> str:
