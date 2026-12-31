@@ -1,0 +1,43 @@
+name: Jilowa AI 24x7 Autonomous Cloud Training
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+  push:
+    paths:
+      - 'jilowa_train.jsonl'
+      - 'kaggle_train_kernel.py'
+
+jobs:
+  continuous-cloud-train:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Own AI Engine
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install PyTorch & Transformers
+        run: |
+          pip install --no-cache-dir torch --index-url https://pytorch.org
+          pip install --no-cache-dir transformers datasets accelerate huggingface_hub pymongo
+
+      - name: Harvest Live Knowledge & Run Autonomous Fine-Tuning
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          MONGO_URI: ${{ secrets.MONGO_URI }}
+        run: |
+          python3 kaggle_train_kernel.py
+
+      - name: Optional Kaggle T4 GPU Trigger (if KAGGLE_KEY secret is set)
+        if: ${{ secrets.KAGGLE_KEY != '' }}
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+        run: |
+          pip install -q kaggle
+          kaggle kernels push -p . || true
