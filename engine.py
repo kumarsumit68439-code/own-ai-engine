@@ -5,24 +5,27 @@ from datetime import datetime
 SANDBOX_DIR = os.path.join(tempfile.gettempdir(), "jilowa_sandbox")
 os.makedirs(SANDBOX_DIR, exist_ok=True)
 
-QA_QA_SYSTEM_PROMPT = (
+QA_SYSTEM_PROMPT = (
     "You are Jilowa AI, a precise, helpful assistant created by Sumit Jilowa. "
-    "RULES: 1) Answer ONLY what the user asked without going off-topic. "
+    "RULES: "
+    "1) Answer ONLY what the user asked—do not go off-topic. "
     "2) Reply in the exact language of the user (Hindi, Hinglish, or English). "
-    "3) DO NOT write any code or HTML unless the user explicitly asks for code. "
-    "4) Be clear and structured like Claude. Never mention third-party AI companies."
+    "3) DO NOT write any programming code or HTML unless the user explicitly asks for code. "
+    "4) Be clear, structured, and concise like Claude. Never mention third-party AI companies."
 )
 
-CODE_QA_SYSTEM_PROMPT = (
+CODE_SYSTEM_PROMPT = (
     "You are Jilowa AI Code Architect, created by Sumit Jilowa. "
-    "Provide clean, complete, runnable code matching the user request inside ```html or ```python blocks. "
+    "Provide clean, complete, bug-free, runnable code matching the user's exact request. "
+    "For websites or games, output a single self-contained ```html code block. "
     "Never mention third-party AI companies."
 )
 
 CODE_KEYWORDS = {
     "code", "program", "script", "html", "css", "javascript", "js", "python",
-    "react", "java", "cpp", "rust", "sql", "api", "website", "webpage",
-    "game", "3d", "app", "function", "bug", "error", "banao", "likho", "coding"
+    "react", "java", "c++", "cpp", "rust", "sql", "api", "website", "webpage",
+    "landing page", "game", "3d", "app", "function", "bug", "error", "fix code",
+    "banao", "likho", "coding"
 }
 
 class OwnTokenizer:
@@ -53,11 +56,25 @@ class OwnBrainModel:
         self.knowledge_q = []
         self.knowledge_a = []
         self.brain_7b = None
+        self.brain_3b = None
         self.custom_tok = None
         self.custom_mod = None
         self._init_7b_brain()
         self._init_3b_brain()
         self._init_custom_brain()
+
+    def _init_7b_brain(self):
+        try:
+            from huggingface_hub import hf_hub_download
+            from llama_cpp import Llama
+            p7 = hf_hub_download(
+                repo_id="Qwen/Qwen2.5-7B-Instruct-GGUF",
+                filename="qwen2.5-7b-instruct-q4_k_m.gguf"
+            )
+            self.brain_7b = Llama(model_path=p7, n_ctx=2048, n_threads=2, verbose=False)
+            print("✅ Self-Hosted 7B Brain Loaded!")
+        except Exception as e:
+            print("7B standby:", e)
 
     def _init_3b_brain(self):
         try:
@@ -70,42 +87,9 @@ class OwnBrainModel:
             self.brain_3b = Llama(model_path=p3, n_ctx=2048, n_threads=2, verbose=False)
             print("✅ Self-Hosted 3B Fast Brain Loaded!")
         except Exception as e:
-            self.brain_3b = None
-            print("3B Brain standby:", e)
-
-    def _run_3b(self, prompt: str) -> str:
-        if not getattr(self, "brain_3b", None):
-            return ""
-        try:
-            out = self.brain_3b.create_chat_completion(
-                messages=[{"role": "system", "content": QA_SYSTEM_PROMPT}, {"role": "user", "content": prompt}],
-                max_tokens=700, temperature=0.25, top_p=0.9, repeat_penalty=1.18
-            )
-            return out["choices"][0]["message"]["content"].strip()
-        except Exception:
-            return ""
-
-    def _init_7b_brain(self):
-        # 100% Self-Hosted 7-Billion Parameter Brain (Zero External API Key)
-        try:
-            from huggingface_hub import hf_hub_download
-            from llama_cpp import Llama
-            model_path = hf_hub_download(
-                repo_id="Qwen/Qwen2.5-7B-Instruct-GGUF",
-                filename="qwen2.5-7b-instruct-q4_k_m.gguf"
-            )
-            self.brain_7b = Llama(
-                model_path=model_path,
-                n_ctx=2048,
-                n_threads=2,
-                verbose=False
-            )
-            print("✅ Self-Hosted 7B Brain Loaded Successfully!")
-        except Exception as e:
-            print("7B Brain init notice:", e)
+            print("3B standby:", e)
 
     def _init_custom_brain(self):
-        # Your Custom Trained Model (sumit-orp/jilowa-brain-v1)
         try:
             import torch
             from transformers import AutoTokenizer, AutoModelForCausalLM
@@ -114,7 +98,7 @@ class OwnBrainModel:
             self.custom_mod = AutoModelForCausalLM.from_pretrained(mid, torch_dtype=torch.float32)
             print("✅ Custom Trained Brain (jilowa-brain-v1) Loaded!")
         except Exception as e:
-            print("Custom Brain standby:", e)
+            print("Custom standby:", e)
 
     def _rebuild_matrix(self, tokenizer):
         pass
@@ -123,36 +107,65 @@ class OwnBrainModel:
         self.knowledge_q.append(q.strip())
         self.knowledge_a.append(a.strip())
 
-    def _run_7b(self, prompt: str, history=None) -> str:
-        if not self.brain_7b:
+    def _is_code_request(self, prompt: str) -> bool:
+        low = prompt.lower()
+        words = set(re.findall(r"[a-z0-9\+]+", low))
+        if words & CODE_KEYWORDS:
+            # Exclude false positives like "game of thrones" or "website kya hai"
+            if any(q in low for q in ["kya hai", "what is", "who is", "meaning of", "define"]):
+                return False
+            return True
+        return False
+
+    def _clean_output(self, text: str, wants_code: bool) -> str:
+        # Remove any accidental third-party provider names
+        text = re.sub(r'\b(Qwen|Alibaba|Meta|Llama|OpenAI|Anthropic|ChatGPT)\b', 'Jilowa AI', text, flags=re.I)
+        # If user did NOT ask for code, strip stray code blocks so AI never dumps unwanted code
+        if not wants_code and "```" in text:
+            text = re.sub(r'```[\s\S]*?```', '', text).strip()
+        return text.strip()
+
+    def _run_gguf(self, llm, prompt: str, wants_code: bool, history=None) -> str:
+        if not llm:
             return ""
         try:
-            msgs = [{"role": "system", "content": QA_SYSTEM_PROMPT}]
+            sys_p = CODE_SYSTEM_PROMPT if wants_code else QA_SYSTEM_PROMPT
+            msgs = [{"role": "system", "content": sys_p}]
             if self.knowledge_q:
-                learned = "\n".join([f"Q: {q} -> A: {a}" for q, a in zip(self.knowledge_q[-5:], self.knowledge_a[-5:])])
-                msgs.append({"role": "system", "content": f"Learned Knowledge:\n{learned}"})
+                learned = "\n".join([f"Q: {q} -> A: {a}" for q, a in zip(self.knowledge_q[-4:], self.knowledge_a[-4:])])
+                msgs.append({"role": "system", "content": f"Verified Facts:\n{learned}"})
             if history:
                 for h in history[-2:]:
                     if h.get("prompt"):
                         msgs.append({"role": "user", "content": h["prompt"]})
             msgs.append({"role": "user", "content": prompt})
 
-            out = self.brain_7b.create_chat_completion(
+            out = llm.create_chat_completion(
                 messages=msgs,
-                max_tokens=900,
-                temperature=0.25, top_p=0.9, repeat_penalty=1.18
+                max_tokens=1100 if wants_code else 550,
+                temperature=0.25,
+                top_p=0.9,
+                repeat_penalty=1.18
             )
             return out["choices"][0]["message"]["content"].strip()
         except Exception:
             return ""
 
-    def _run_custom(self, prompt: str) -> str:
+    def _run_custom(self, prompt: str, wants_code: bool) -> str:
         if not self.custom_mod or not self.custom_tok:
             return ""
         try:
-            text = f"<|im_start|>system\n{QA_SYSTEM_PROMPT}<|im_end|>\n<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n"
+            sys_p = CODE_SYSTEM_PROMPT if wants_code else QA_SYSTEM_PROMPT
+            text = f"<|im_start|>system\n{sys_p}<|im_end|>\n<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n"
             inputs = self.custom_tok(text, return_tensors="pt")
-            out = self.custom_mod.generate(**inputs, max_new_tokens=360, do_sample=True, temperature=0.25, top_p=0.9, repeat_penalty=1.18)
+            out = self.custom_mod.generate(
+                **inputs,
+                max_new_tokens=500 if wants_code else 240,
+                do_sample=True,
+                temperature=0.25,
+                top_p=0.9,
+                repetition_penalty=1.18
+            )
             return self.custom_tok.decode(out[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True).strip()
         except Exception:
             return ""
@@ -212,19 +225,23 @@ class OwnBrainModel:
         if low.startswith(("run ", "cli ", "exec ")):
             return self.tool_run_cli(re.sub(r'^(?:run|cli|exec)\s+', '', raw, flags=re.I).strip())
 
-        # 2. Model Routing (100% Self-Hosted, Zero External API Keys)
+        # 2. Strict Intent Detection (Prevents unwanted code on normal Q&A!)
+        wants_code = self._is_code_request(raw)
+
+        # 3. Precision Model Routing (temperature=0.25 + repeat_penalty=1.18)
         if model_name == "god-20b":
-            ans = self._run_custom(raw) or self._run_7b(raw, history=history)
+            ans = self._run_custom(raw, wants_code) or self._run_gguf(self.brain_7b, raw, wants_code, history)
         elif model_name == "hyper-1s":
-            ans = self._run_3b(raw) or self._run_7b(raw, history=history) or self._run_custom(raw)
+            ans = self._run_gguf(self.brain_3b, raw, wants_code, history) or self._run_gguf(self.brain_7b, raw, wants_code, history)
         else:
-            ans = self._run_7b(raw, history=history) or self._run_3b(raw) or self._run_custom(raw)
+            ans = self._run_gguf(self.brain_7b, raw, wants_code, history) or self._run_gguf(self.brain_3b, raw, wants_code, history) or self._run_custom(raw, wants_code)
 
         if ans:
-            ans = re.sub(r'\b(Qwen|Alibaba|Meta|Llama|OpenAI|Anthropic|ChatGPT)\b', 'Jilowa AI', ans, flags=re.I)
-            return ans
+            cleaned = self._clean_output(ans, wants_code)
+            if cleaned:
+                return cleaned
 
-        return f"**Jilowa {model_name}** 7B neural weights are loading into memory (~30s). Please send your prompt again!"
+        return f"**Jilowa {model_name}** neural engine is warming up. Please send your question again in a few seconds!"
 
     @classmethod
     def load(cls, filepath="own_brain_v1.json"):
