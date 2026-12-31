@@ -55,8 +55,8 @@ class OwnBrainModel:
     def __init__(self, vocab_size: int = 100, embed_dim: int = 128):
         self.vocab_size = vocab_size
         self.embed_dim = embed_dim
-        self.knowledge_q =
-        self.knowledge_a =
+        self.knowledge_q = []
+        self.knowledge_a = []
         self.active_slot = None
         self.active_llm = None
         self.custom_tok = None
